@@ -7,16 +7,19 @@
     if (!saved) return false;
     const adapter = getAdapter();
     if (!adapter || !adapter.isListPage()) return false;
-    if (adapter.id === "boss" && (!config.autoRecoveryEnabled || needsGreetingKey(adapter))) {
-      if (config.autoRecoveryEnabled) deferRunForGreetingKey(saved);
+    const automatic = canAutomaticallyResumeRun(saved);
+    if (adapter.id === "boss" && (!automatic || needsGreetingKey(adapter))) {
+      if (automatic) deferRunForGreetingKey(saved);
       else { state.pendingResume = saved; state.current = "已保留进度，请手动开始"; renderPanel(); }
       return true;
     }
     state.pendingResume = saved;
 
-    log("warn", "检测到上次任务在翻页时中断，正在自动继续…");
+    log("warn", saved.phase === "boss-list-refresh"
+      ? `岗位列表已刷新（${saved.bossListRefresh.count}/${config.bossListRefreshMax} 次），保留去重记录和剩余名额继续`
+      : "检测到上次任务在翻页时中断，正在自动继续…");
     window.setTimeout(() => {
-      if (state.pendingResume !== saved || (adapter.id === "boss" && !config.autoRecoveryEnabled)) return;
+      if (state.pendingResume !== saved || (adapter.id === "boss" && !canAutomaticallyResumeRun(saved))) return;
       const blocked = adapter.id === "boss" && autoRecoveryBlockReason();
       if (blocked) { state.pendingResume = null; state.current = blocked; log("warn", blocked); renderPanel(); return; }
       startApply({ resume: saved }).catch((error) => {

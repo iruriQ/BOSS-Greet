@@ -4,7 +4,7 @@
 
 **适用范围：下列功能介绍与安装步骤均以 BOSS 直聘为主。猎聘、智联招聘、前程无忧和实习僧仅保留部分基础适配，功能不完整，未完成与 BOSS 同等范围的验证，暂不建议用于这些平台。**
 
-当前版本：`0.9.25`。 [安装助手](https://raw.githubusercontent.com/iruriQ/BOSS-Greet/main/boss-auto-apply.user.js) · [最新版下载](https://github.com/iruriQ/BOSS-Greet/releases/latest)
+当前版本：`0.9.26`。 [安装助手](https://raw.githubusercontent.com/iruriQ/BOSS-Greet/main/boss-auto-apply.user.js) · [最新版下载](https://github.com/iruriQ/BOSS-Greet/releases/latest)
 
 ## 有哪些功能
 
@@ -15,7 +15,7 @@
 | 三种招呼方式 | BOSS 平台默认、自己填写固定话术、AI 按岗位定制，具体选择见下表 |
 | 简历资料 | 上传或粘贴文本，也可读取本人 BOSS 在线简历，核对后使用 |
 | 话术预览 | 先筛出合适岗位，再预览招呼；预览不开聊、不发送 |
-| 投递进度 | 查看扫描、匹配、投递和跳过数量，以及处理原因 |
+| 投递进度 | 查看本轮扫描、投递及处理原因；单独显示今日累计投递（本机助手记录） |
 | 避免重复 | 保留去重记录；助手发招呼前关闭并复查 BOSS 自动招呼 |
 | 窗口调整 | 拖动标题移动，拖动边缘缩放；工作台与操作按钮固定 |
 | 版本提醒 | 显示新版本及更新内容，可更新或继续使用当前版本 |

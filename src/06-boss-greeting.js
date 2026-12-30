@@ -76,31 +76,180 @@ function isInformationalBossQuotaReminder(contact) {
     /(?:还剩|剩余)\s*\d+\s*次\s*沟通机会/.test(message) && !isHardLimitMessage(message);
 }
 
-// BOSS 网页 v6789 的额度提醒：remindType=2 的确认按钮携带继续开聊 URL。
-// 只使用平台返回、属于本岗位的同源 friend/add 地址；确认请求最多一次。
-async function confirmBossQuotaReminder(job, contact) {
-  if (!isInformationalBossQuotaReminder(contact)) throw new Error("不是可继续的剩余额度提醒");
-  const dialog = getChatRemindDialog(contact.raw);
-  const buttons = dialog?.buttonList;
-  if (dialog?.remindType !== 2 || !Array.isArray(buttons) || buttons.length !== 1 ||
-      !/^(?:好|好的|确定|继续沟通)$/.test(normalizeText(buttons[0]?.text))) {
-    throw new Error("额度提醒的确认按钮无法核实，未自动确认");
+const BOSS_QUOTA_CONFIRM_TEXT = /^(?:好|好的|确定|确认|继续|继续沟通|继续开聊|确认沟通|我知道了|知道了)$/;
+const BOSS_QUOTA_FORBIDDEN_TEXT = /购买|升级|会员|VIP|充值|付费|取消|放弃|验证|安全|登录/i;
+const BOSS_QUOTA_ALLOWED_REMIND_TYPES = new Set([1, 2, 3, 4, 5, 524288]);
+const BOSS_QUOTA_BUTTON_URL_KEYS = ["webUrl", "url", "actionUrl", "jumpUrl", "confirmUrl", "href", "link"];
+
+function pickBossQuotaButtonRawUrl(btn) {
+  if (!btn || typeof btn !== "object") return "";
+  for (const key of BOSS_QUOTA_BUTTON_URL_KEYS) {
+    if (typeof btn[key] === "string" && btn[key].trim()) return btn[key].trim();
   }
+  return "";
+}
+
+function parseSafeBossQuotaConfirmUrl(rawUrl, job) {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) return null;
   let url;
-  try { url = new URL(buttons[0].webUrl, "https://www.zhipin.com"); }
-  catch { throw new Error("额度提醒的继续地址无效"); }
+  try { url = new URL(rawUrl, "https://www.zhipin.com"); }
+  catch { return null; }
   if (url.origin !== "https://www.zhipin.com" || url.username || url.password || url.hash ||
       url.pathname !== "/wapi/zpgeek/friend/add.json" ||
       url.searchParams.getAll("jobId").length !== 1 || url.searchParams.get("jobId") !== String(job.encryptJobId) ||
       url.searchParams.getAll("securityId").length !== 1 || url.searchParams.get("securityId") !== String(job.securityId)) {
-    throw new Error("额度提醒的继续地址与当前岗位不符，未自动确认");
+    return null;
   }
+  return url;
+}
+
+function summarizeBossQuotaDialog(dialog) {
+  const buttons = Array.isArray(dialog?.buttonList)
+    ? dialog.buttonList.slice(0, 4).map(btn => {
+        const hasUrl = Boolean(pickBossQuotaButtonRawUrl(btn));
+        const keys = btn && typeof btn === "object" ? Object.keys(btn).slice(0, 6).join(",") : "";
+        return `${normalizeText(btn?.text) || "(无文案)"}${hasUrl ? "[有链接]" : "[无链接]"}${keys ? `(${keys})` : ""}`;
+      })
+    : [];
+  return `remindType=${dialog?.remindType ?? "无"}，按钮=${buttons.length ? buttons.join("/") : "无"}`;
+}
+
+function findBossNativeStartChatControl(job) {
+  if (typeof document.querySelectorAll !== "function") return null;
+  const view = typeof getBossJobDetailView === "function" ? getBossJobDetailView(job) : null;
+  const currentId = view?.currentJob?.encryptJobId || view?.jobDetail?.jobInfo?.encryptId || view?.jobDetail?.jobInfo?.encryptJobId || "";
+  const detailMatchesJob = !view || !currentId || String(currentId) === String(job.encryptJobId);
+  const scopes = [];
+  if (detailMatchesJob) {
+    for (const sel of [".job-detail-box", ".job-detail-section", ".job-detail-header", ".job-detail-op", ".job-detail-area", ".job-banner"]) {
+      for (const node of document.querySelectorAll(sel)) {
+        if (!cachedPanel?.contains(node) && isElementVisible(node)) scopes.push(node);
+      }
+    }
+  }
+  if (job?.card && typeof job.card.querySelectorAll === "function") scopes.push(job.card);
+  const btnSelectors = "a.op-btn-chat, button.op-btn-chat, .btn-startchat, .start-chat-btn, .job-detail-op a, .job-detail-op button, a[class*='chat'], button[class*='chat']";
+  for (const scope of scopes) {
+    for (const btn of scope.querySelectorAll(btnSelectors)) {
+      if (cachedPanel?.contains(btn) || !isElementVisible(btn) || isDisabled(btn)) continue;
+      const text = normalizeText(btn.textContent);
+      if (/^(?:立即沟通|继续沟通)$/.test(text)) return { button: btn, label: text };
+    }
+  }
+  return null;
+}
+
+function findBossVisibleQuotaModal() {
+  if (typeof document.querySelectorAll !== "function") return null;
+  const selectors = ".dialog-wrap, .boss-dialog, .ui-dialog, .dialog-container, .greet-boss-dialog, [role='dialog']";
+  for (const modal of document.querySelectorAll(selectors)) {
+    if (cachedPanel?.contains(modal) || !isElementVisible(modal)) continue;
+    const text = normalizeText(modal.innerText || modal.textContent || "");
+    if (!/今天已与\s*\d+\s*位\s*BOSS\s*沟通/i.test(text) || !/(?:还剩|剩余)\s*\d+\s*次\s*沟通机会/.test(text)) continue;
+    if (isHardLimitMessage(text)) return { blocked: true, text };
+    const buttons = [...modal.querySelectorAll("button, a, span.btn, div.btn, [role='button']")]
+      .filter(node => !cachedPanel?.contains(node) && isElementVisible(node) && !isDisabled(node))
+      .filter(node => {
+        const label = normalizeText(node.textContent);
+        return label && BOSS_QUOTA_CONFIRM_TEXT.test(label) && !BOSS_QUOTA_FORBIDDEN_TEXT.test(label);
+      });
+    const unique = buttons.filter(node => !buttons.some(other => other !== node && other.contains(node)));
+    if (unique.length === 1) return { modal, confirmButton: unique[0], text };
+  }
+  return null;
+}
+
+async function confirmBossQuotaReminderViaNativeModal(job, dialog) {
+  const control = findBossNativeStartChatControl(job);
+  if (!control) {
+    throw new Error(`额度提醒无继续链接且页面未找到当前岗位的原生沟通按钮（${summarizeBossQuotaDialog(dialog)}），未自动确认`);
+  }
+  if (control.label === "继续沟通") return;
   if (state.stopping) throw new Error("任务已停止，未确认额度提醒");
-  await waitForBossOperation("contact");
+  await waitForBossOperation("send");
   recordBossGreeting(job, "confirming-quota", { sendAttempted: false });
-  const response = await fetch(url.pathname + url.search, {
-    method: "POST", credentials: "include", headers: buildBossHeaders(),
+  const popups = typeof installPopupWatch === "function" ? installPopupWatch() : null;
+  try {
+    control.button.click();
+    let clickedModal = false;
+    for (let poll = 0; poll < 16; poll++) {
+      assertBossPlatformReady();
+      if (state.stopping) throw new Error("任务已停止，未确认额度提醒");
+      const found = findBossVisibleQuotaModal();
+      if (found?.blocked) throw stopForBossPlatform(`BOSS 额度弹窗出现限制提示：${found.text.slice(0, 120)}`);
+      if (found?.confirmButton) {
+        // 模拟真人阅读弹窗后点击「好」
+        await sleep(randomBetween(1800, 3500));
+        assertBossPlatformReady();
+        if (state.stopping) throw new Error("任务已停止，未点击额度确认按钮");
+        found.confirmButton.click();
+        clickedModal = true;
+        break;
+      }
+      const latest = findBossNativeStartChatControl(job);
+      if (latest?.label === "继续沟通") { clickedModal = true; break; }
+      await sleep(500);
+    }
+    if (!clickedModal) {
+      throw new Error(`已触发原生沟通按钮但未检测到可核实的剩余额度弹窗（${summarizeBossQuotaDialog(dialog)}），未继续发送`);
+    }
+    for (let poll = 0; poll < 12; poll++) {
+      assertBossPlatformReady();
+      if (state.stopping) break;
+      const latest = findBossNativeStartChatControl(job);
+      if (latest?.label === "继续沟通" && !findBossVisibleQuotaModal()) break;
+      await sleep(500);
+    }
+  } finally {
+    if (typeof markBossContactFinished === "function") markBossContactFinished();
+    popups?.closeAll?.();
+    popups?.restore?.();
+  }
+}
+
+// BOSS 网页额度提醒：优先使用平台返回、属于本岗位的同源 friend/add 确认按钮；
+// 若为无链接纯前端提醒弹窗（如 remindType=524288 仅含「好」按钮），则通过页面原生
+// 沟通按钮与官方提醒弹窗完成一次拟人确认，随后仍在聊天页只读核验会话。
+async function confirmBossQuotaReminder(job, contact) {
+  if (!isInformationalBossQuotaReminder(contact)) throw new Error("不是可继续的剩余额度提醒");
+  const dialog = getChatRemindDialog(contact.raw);
+  const buttons = dialog?.buttonList;
+  const remindType = dialog?.remindType;
+  const remindTypeOk = remindType === undefined || remindType === null ||
+    (Number.isInteger(Number(remindType)) && BOSS_QUOTA_ALLOWED_REMIND_TYPES.has(Number(remindType)));
+  if (!remindTypeOk || !Array.isArray(buttons) || !buttons.length || buttons.length > 4) {
+    throw new Error(`额度提醒的确认按钮无法核实（${summarizeBossQuotaDialog(dialog)}），未自动确认`);
+  }
+  const textMatched = buttons.filter(btn => {
+    const label = normalizeText(btn?.text);
+    return label && BOSS_QUOTA_CONFIRM_TEXT.test(label) && !BOSS_QUOTA_FORBIDDEN_TEXT.test(label);
   });
+  if (!textMatched.length) {
+    throw new Error(`额度提醒的确认按钮无法核实（${summarizeBossQuotaDialog(dialog)}），未自动确认`);
+  }
+  const hasAnyButtonUrl = textMatched.some(btn => Boolean(pickBossQuotaButtonRawUrl(btn)));
+  if (!hasAnyButtonUrl) {
+    await confirmBossQuotaReminderViaNativeModal(job, dialog);
+    return;
+  }
+  const validCandidates = textMatched
+    .map(btn => ({ btn, url: parseSafeBossQuotaConfirmUrl(pickBossQuotaButtonRawUrl(btn), job) }))
+    .filter(item => item.url);
+  if (validCandidates.length !== 1) {
+    throw new Error(`额度提醒的继续地址与当前岗位不符或无法唯一核实（${summarizeBossQuotaDialog(dialog)}），未自动确认`);
+  }
+  const url = validCandidates[0].url;
+  if (state.stopping) throw new Error("任务已停止，未确认额度提醒");
+  await waitForBossOperation("send");
+  recordBossGreeting(job, "confirming-quota", { sendAttempted: false });
+  let response;
+  try {
+    response = await fetch(url.pathname + url.search, {
+      method: "POST", credentials: "include", headers: buildBossHeaders(),
+    });
+  } finally {
+    if (typeof markBossContactFinished === "function") markBossContactFinished();
+  }
   const data = await parseResponse(response);
   assertBossPlatformReady();
   if (!response.ok || data?.code !== 0) {
@@ -272,7 +421,7 @@ async function sendBossGreetingInChat(job, text, review, { confirmQuotaReminder 
       if (blocked) throw stopForBossPlatform(blocked);
       if (!isBossGreetingConversation(doc, job)) throw new Error("发送后会话身份发生变化，无法确认结果");
       if (findConfirmedBossGreeting(doc, text)) return { confirmed: true };
-      if ([6, 24, 70].includes(attempt)) {
+      if (attempt === 30) {
         try {
           const history = await readBossGreetingHistory(doc, job);
           if (history.messages.some((message) => bossHistoryMessageDelivered(message, history.identity, text))) {
@@ -374,6 +523,7 @@ async function applyBossJob(job, detail) {
       return { ...contact, ok: true, softSuccess: false, message: "岗位招呼语已确认投递" };
     } catch (error) {
       if (error.code === "BOSS_GREETING_CONFLICT") {
+        if (typeof resetBossNativeGreetingCheck === "function") resetBossNativeGreetingCheck();
         recordBossGreeting(job, "greeting-conflict", { expectedText: greeting.text, sendAttempted: false, reason: error.message });
         return { ok: false, needsAttention: true, message: error.message };
       }
@@ -384,5 +534,357 @@ async function applyBossJob(job, detail) {
       recordBossGreeting(job, "unconfirmed");
       return { ok: false, needsAttention: true, message: `招呼语发送未完成：${error.message || error}` };
     }
+  });
+}
+
+const BOSS_FOLLOWUP_REJECTION_RE =
+  /不合适|暂不考虑|已关闭|已下线|停止招聘|已停招|已招满|婉拒|退回|拒收|结束沟通|取消面试/;
+
+function parseBossMessageTimestamp(message, now = Date.now()) {
+  if (!message || typeof message !== "object") return null;
+  for (const field of ["time", "createTime", "sendTime", "timestamp", "gmtCreate", "msgTime"]) {
+    const value = message[field];
+    if (value === null || value === undefined || value === "") continue;
+    let ts = NaN;
+    if (typeof value === "number" || /^\d{10}(?:\d{3})?$/.test(String(value))) {
+      const n = Number(value);
+      ts = n < 1e12 ? n * 1000 : n;
+    } else if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[T\s]|$)/.test(String(value))) {
+      ts = Date.parse(String(value));
+    }
+    if (Number.isFinite(ts) && ts >= 1577836800000 && ts <= now + 60000) return ts;
+  }
+  return null;
+}
+
+function inspectBossUnreadFollowUpEligibility(
+  messages,
+  identity,
+  doc,
+  { minDays = 3, followUpText = "", fallbackSentAt = 0, now = Date.now() } = {},
+) {
+  if (!Array.isArray(messages) || !identity?.selfId || !identity?.bossId) {
+    return { ok: false, permanent: false, reason: "聊天记录或双方身份不完整，未复联" };
+  }
+
+  if (doc && typeof doc.querySelectorAll === "function") {
+    if (doc.querySelector(".message-item.item-friend")) {
+      return { ok: false, permanent: true, reason: "对方已回复或存在沟通记录" };
+    }
+    for (const node of doc.querySelectorAll(".message-item.item-system, .item-system, .message-item .notice-text")) {
+      const notice = normalizeText(node.textContent);
+      if (notice && BOSS_FOLLOWUP_REJECTION_RE.test(notice)) {
+        return { ok: false, permanent: true, reason: "会话包含不合适或停招提示" };
+      }
+    }
+  }
+
+  const selfTexts = [];
+  for (const msg of messages) {
+    if (!msg || typeof msg !== "object" || msg.newSubmit === true) continue;
+    const fromUid = String(msg.from?.uid ?? "");
+    const bodyType = Number(msg.body?.type);
+    const bodyText = normalizeText(msg.body?.text || msg.body?.headTitle || msg.pushText || "");
+    if (fromUid === String(identity.bossId)) {
+      return { ok: false, permanent: true, reason: "对方已回复或存在沟通记录" };
+    }
+    if (bodyText && BOSS_FOLLOWUP_REJECTION_RE.test(bodyText)) {
+      return { ok: false, permanent: true, reason: "会话包含不合适或停招提示" };
+    }
+    if (fromUid === String(identity.selfId) && bodyType === 1 && normalizeText(msg.body?.text)) {
+      selfTexts.push(msg);
+    }
+  }
+
+  if (selfTexts.length === 0) {
+    return { ok: false, permanent: false, reason: "未找到我方历史打招呼文字记录" };
+  }
+  if (selfTexts.length > 1) {
+    return { ok: false, permanent: true, reason: "我方已发送过多条消息，不再重复复联" };
+  }
+
+  if (doc && typeof doc.querySelectorAll === "function") {
+    const domSelfNodes = Array.from(doc.querySelectorAll(".message-item.item-myself"));
+    const domSelfTexts = domSelfNodes.filter(node => normalizeText(node.querySelector?.(".text-content")?.textContent));
+    if (domSelfTexts.length > 1) {
+      return { ok: false, permanent: true, reason: "我方已发送过多条消息，不再重复复联" };
+    }
+    if (doc.querySelector(".message-item.item-myself .message-status.status-read")) {
+      return { ok: false, permanent: true, reason: "对方已读打招呼语" };
+    }
+    for (const statusNode of doc.querySelectorAll(".message-item.item-myself .message-status")) {
+      if (/已读/.test(normalizeText(statusNode.textContent))) {
+        return { ok: false, permanent: true, reason: "对方已读打招呼语" };
+      }
+    }
+  }
+
+  const first = selfTexts[0];
+  const status = Number(first.status);
+  if (status === 2) {
+    return { ok: false, permanent: true, reason: "对方已读打招呼语" };
+  }
+  if (![0, 1].includes(status)) {
+    return { ok: false, permanent: false, reason: "原打招呼消息状态异常，未复联" };
+  }
+  if (followUpText && normalizeText(first.body?.text) === normalizeText(followUpText)) {
+    return { ok: false, permanent: true, reason: "原消息已是当前复联文案" };
+  }
+
+  let sentAt = parseBossMessageTimestamp(first, now);
+  if (!sentAt && Number.isFinite(Number(fallbackSentAt)) && Number(fallbackSentAt) >= 1577836800000 && Number(fallbackSentAt) <= now + 60000) {
+    sentAt = Number(fallbackSentAt);
+  }
+  if (!sentAt) {
+    return { ok: false, permanent: false, reason: "无法确认首次打招呼时间，保守跳过" };
+  }
+
+  const requiredDays = Math.max(1, Number(minDays) || 3);
+  const minAgeMs = requiredDays * 24 * 60 * 60 * 1000;
+  const ageMs = now - sentAt;
+  if (ageMs < minAgeMs) {
+    const ageDays = Math.max(0, ageMs / (24 * 60 * 60 * 1000));
+    return {
+      ok: false,
+      permanent: false,
+      sentAt,
+      reason: `首次打招呼距今仅 ${ageDays.toFixed(1)} 天（未满 ${requiredDays} 天），暂不复联`,
+    };
+  }
+
+  return { ok: true, sentAt, ageDays: ageMs / (24 * 60 * 60 * 1000) };
+}
+
+function canAttemptBossUnreadFollowUp(job, { detail = null, settings = config, now = Date.now() } = {}) {
+  if (!settings?.bossUnreadFollowUpEnabled || settings.bossGreetingPreviewOnly) {
+    return { ok: false, reason: "" };
+  }
+  const followUpText = normalizeText(settings.bossUnreadFollowUpText);
+  if (!followUpText || Array.from(followUpText).length > 500) {
+    return { ok: false, reason: "未配置有效复联文案" };
+  }
+  const maxPerRun = Math.max(1, Math.min(10, Number(settings.bossUnreadFollowUpMaxPerRun) || 5));
+  if ((Number(state.followedUp) || 0) >= maxPerRun) {
+    return { ok: false, reason: `本轮未读复联已达上限（${maxPerRun} 条）` };
+  }
+  if ((Number(state.followUpChecked) || 0) >= BOSS_UNREAD_FOLLOWUP_MAX_CHECKS_PER_RUN) {
+    return { ok: false, reason: "本轮聊天核查已达安全上限" };
+  }
+  if (typeof loadBossFollowUpDaily === "function" && loadBossFollowUpDaily().count >= BOSS_UNREAD_FOLLOWUP_DAILY_LIMIT) {
+    return { ok: false, reason: `今日未读复联已达安全上限（${BOSS_UNREAD_FOLLOWUP_DAILY_LIMIT} 条）` };
+  }
+  if (typeof getHistoryKey === "function" && hasAppliedToday(job)) {
+    return { ok: false, reason: "今日刚打过招呼，未满复联间隔" };
+  }
+  const online = typeof getBossRecruiterOnline === "function" ? getBossRecruiterOnline(job, detail) : undefined;
+  if (detail) {
+    if (online !== true) {
+      return { ok: false, reason: online === false ? "招聘者当前不在线，不复联" : "无法确认招聘者在线状态，不复联" };
+    }
+  } else if (online === false) {
+    return { ok: false, reason: "招聘者当前不在线，不复联" };
+  }
+
+  const bossKey = normalizeText((detail && pickFirstString(detail, ["encryptBossId", "encryptUserId"])) || job?.encryptBossId);
+  const prev = bossKey && typeof loadBossGreetingLedger === "function" ? loadBossGreetingLedger()[bossKey] : null;
+  if (prev) {
+    if (["sent", "sending", "unconfirmed"].includes(prev.followUpStatus)) {
+      return { ok: false, reason: "该招聘者已复联过，终身不重复发送" };
+    }
+    if (prev.followUpStatus === "ineligible") {
+      return { ok: false, reason: prev.followUpReason ? `此前核查无需复联（${prev.followUpReason}）` : "此前核查无需复联" };
+    }
+    if (prev.status && prev.status !== "sent") {
+      return { ok: false, reason: `原记录状态为 ${prev.status}，不自动复联` };
+    }
+    const knownAt = Number(prev.firstGreetingAt || (prev.status === "sent" ? prev.updatedAt : 0)) || 0;
+    const minDays = Math.max(1, Number(settings.bossUnreadFollowUpDays) || 3);
+    if (knownAt > 0 && now - knownAt < minDays * 24 * 60 * 60 * 1000) {
+      return { ok: false, reason: `首次打招呼未满 ${minDays} 天，暂不复联` };
+    }
+  }
+  return { ok: true, reason: "" };
+}
+
+async function sendBossUnreadFollowUpInChat(job, followUpText, { settings = config } = {}) {
+  const cleanText = String(followUpText || "").trim();
+  if (!cleanText || Array.from(cleanText).length > 500) {
+    return { ok: false, skipped: true, message: "未配置有效的复联文案" };
+  }
+  await waitForBossOperation("read");
+  const frame = document.createElement("iframe");
+  frame.title = "未读打招呼核查与复联";
+  frame.src = bossGreetingChatURL(job);
+  frame.style.cssText = "position:fixed;left:-12000px;top:0;width:1100px;height:800px;border:0;";
+  document.body.appendChild(frame);
+  let sendAttempted = false;
+  try {
+    let doc = null;
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      if (state.stopping) return { ok: false, skipped: true, message: "已停止，未发送复联" };
+      try { doc = frame.contentDocument; } catch { doc = null; }
+      if (doc && autoRecoveryBlockReason(doc)) throw stopForBossPlatform(autoRecoveryBlockReason(doc));
+      if (doc && isBossGreetingConversation(doc, job) && getBossEditor(doc)) break;
+      await sleep(500);
+    }
+    if (!doc || !isBossGreetingConversation(doc, job)) {
+      return { ok: false, skipped: true, message: "无法核实聊天窗口身份，保守跳过复联" };
+    }
+    const history = await readBossGreetingHistory(doc, job);
+    const prev = loadBossGreetingLedger()[bossGreetingRecipientKey(job)] || null;
+    const check = inspectBossUnreadFollowUpEligibility(history.messages, history.identity, doc, {
+      minDays: settings.bossUnreadFollowUpDays,
+      followUpText: cleanText,
+      fallbackSentAt: prev?.firstGreetingAt || (prev?.status === "sent" ? prev.updatedAt : 0),
+    });
+    if (!check.ok) {
+      if (check.permanent) {
+        recordBossGreeting(job, prev?.status || "sent", {
+          followUpStatus: "ineligible",
+          followUpReason: check.reason,
+          followUpCheckedAt: Date.now(),
+        });
+      } else if (check.sentAt) {
+        recordBossGreeting(job, prev?.status || "sent", {
+          firstGreetingAt: check.sentAt,
+          followUpCheckedAt: Date.now(),
+        });
+      }
+      return { ok: false, skipped: true, permanent: Boolean(check.permanent), message: check.reason };
+    }
+
+    const editor = getBossEditor(doc);
+    const draft = normalizeText(editor?.value || editor?.textContent);
+    if (draft) return { ok: false, skipped: true, message: "聊天框已有未发草稿，保留原文不复联" };
+
+    // 复联发送同样遵守保守开聊节奏，避免高频触发平台反骚扰风控。
+    await waitForBossOperation("contact", { root: doc });
+    if (state.stopping || !isBossGreetingConversation(doc, job)) {
+      return { ok: false, skipped: true, message: "发送前会话变化或任务停止，未发送复联" };
+    }
+    const ready = await prepareBossGreetingInput(doc, job, cleanText);
+    await waitForBossOperation("send", { root: doc, settings });
+
+    // 发送前最后一刻再核对一次实时页面状态，防止对方刚巧已读或回复。
+    const finalSelfTexts = Array.from(doc.querySelectorAll(".message-item.item-myself"))
+      .filter(node => normalizeText(node.querySelector?.(".text-content")?.textContent));
+    if (doc.querySelector(".message-item.item-friend") ||
+        doc.querySelector(".message-item.item-myself .message-status.status-read") ||
+        finalSelfTexts.length !== 1) {
+      recordBossGreeting(job, prev?.status || "sent", {
+        followUpStatus: "ineligible",
+        followUpReason: "发送前会话状态变化（已读或已回复）",
+        followUpCheckedAt: Date.now(),
+      });
+      return { ok: false, skipped: true, permanent: true, message: "发送前检测到对方已读或已回复，已取消复联" };
+    }
+
+    const button = doc.querySelector(".btn-send");
+    const finalEditor = getBossEditor(doc);
+    if (state.stopping || !isBossGreetingConversation(doc, job) ||
+        button !== ready.button || finalEditor !== ready.editor || !button || isDisabled(button) ||
+        normalizeText(finalEditor?.value || finalEditor?.textContent) !== normalizeText(cleanText)) {
+      return { ok: false, skipped: true, message: "发送前输入框或按钮变化，未点击发送" };
+    }
+
+    recordBossGreeting(job, prev?.status || "sent", {
+      firstGreetingAt: check.sentAt,
+      followUpStatus: "sending",
+      followUpText: cleanText,
+      followUpAt: Date.now(),
+    });
+    sendAttempted = true;
+    try {
+      button.click();
+    } finally {
+      if (typeof markBossContactFinished === "function") markBossContactFinished();
+    }
+
+    for (let attempt = 0; attempt < 90; attempt += 1) {
+      const blocked = autoRecoveryBlockReason(doc) || autoRecoveryBlockReason();
+      if (blocked) throw stopForBossPlatform(blocked);
+      if (!isBossGreetingConversation(doc, job)) {
+        throw new Error("复联发送后会话身份变化，无法确认结果");
+      }
+      if (findConfirmedBossGreeting(doc, cleanText)) {
+        recordBossGreeting(job, prev?.status || "sent", {
+          firstGreetingAt: check.sentAt,
+          followUpStatus: "sent",
+          followUpText: cleanText,
+          followUpAt: Date.now(),
+        });
+        if (typeof recordBossFollowUpDaily === "function") recordBossFollowUpDaily();
+        return {
+          ok: true,
+          followedUp: true,
+          message: `原招呼已未读 ${check.ageDays.toFixed(1)} 天且无回复，已发送简短复联（未消耗新开聊额度）`,
+        };
+      }
+      if (attempt === 30) {
+        try {
+          const latest = await readBossGreetingHistory(doc, job);
+          if (latest.messages.some(m => bossHistoryMessageDelivered(m, latest.identity, cleanText))) {
+            recordBossGreeting(job, prev?.status || "sent", {
+              firstGreetingAt: check.sentAt,
+              followUpStatus: "sent",
+              followUpText: cleanText,
+              followUpAt: Date.now(),
+            });
+            if (typeof recordBossFollowUpDaily === "function") recordBossFollowUpDaily();
+            return {
+              ok: true,
+              followedUp: true,
+              message: `原招呼已未读 ${check.ageDays.toFixed(1)} 天且无回复，服务端确认复联已送达（未消耗新开聊额度）`,
+            };
+          }
+        } catch (error) {
+          log("debug", `复联服务端回执暂不可用：${error.message || error}`);
+        }
+      }
+      await sleep(500);
+    }
+    recordBossGreeting(job, prev?.status || "sent", {
+      firstGreetingAt: check.sentAt,
+      followUpStatus: "unconfirmed",
+      followUpText: cleanText,
+      followUpAt: Date.now(),
+    });
+    return { ok: false, needsAttention: true, message: "复联已点击发送但未收到确认，已暂停防止重复发送" };
+  } catch (error) {
+    if (error?.code === "BOSS_PLATFORM_BLOCKED") {
+      return { ok: false, limited: true, message: error.message || "BOSS 平台提示异常，已停止" };
+    }
+    if (sendAttempted) {
+      const prev = loadBossGreetingLedger()[bossGreetingRecipientKey(job)] || null;
+      recordBossGreeting(job, prev?.status || "sent", { followUpStatus: "unconfirmed", followUpAt: Date.now() });
+      return { ok: false, needsAttention: true, message: `复联发送结果未确认：${error.message || error}` };
+    }
+    return { ok: false, skipped: true, message: `复联核查未完成，已跳过：${error.message || error}` };
+  } finally {
+    frame.remove();
+  }
+}
+
+async function tryBossUnreadFollowUp(job, detail) {
+  const settings = { ...config };
+  job.encryptBossId = pickFirstString(detail, ["encryptBossId", "encryptUserId"]) || job.encryptBossId;
+  if (!job.encryptBossId) {
+    return { ok: false, skipped: true, message: "缺少招聘者身份，跳过复联" };
+  }
+  const preCheck = canAttemptBossUnreadFollowUp(job, { detail, settings });
+  if (!preCheck.ok) {
+    return { ok: false, skipped: true, message: preCheck.reason || "不符合未读复联条件" };
+  }
+  const locks = window.navigator?.locks;
+  if (!locks?.request) {
+    return { ok: false, skipped: true, message: "浏览器不支持跨标签页互斥，跳过复联" };
+  }
+  return locks.request(`${APP_ID}:boss-greeting-send`, { ifAvailable: true }, async (lock) => {
+    if (!lock) return { ok: false, skipped: true, message: "另一个标签页正在发送消息，跳过复联" };
+    if (state.stopping) return { ok: false, skipped: true, message: "已停止，未复联" };
+    const recheck = canAttemptBossUnreadFollowUp(job, { detail, settings });
+    if (!recheck.ok) return { ok: false, skipped: true, message: recheck.reason || "不符合未读复联条件" };
+    state.followUpChecked = (Number(state.followUpChecked) || 0) + 1;
+    return sendBossUnreadFollowUpInChat(job, settings.bossUnreadFollowUpText, { settings });
   });
 }

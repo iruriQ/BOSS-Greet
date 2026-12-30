@@ -311,6 +311,50 @@ test('服务器已存消息但即时回执不更新时，只读核查后成功�
 });
 
 
+test('额度提醒支持双按钮及「我知道了/继续开聊」等常见确认文案，自动忽略取消或升级按钮',async()=>{
+  const variants=[
+    {remindType:'2',buttonList:[{text:'取消',webUrl:''},{text:'继续沟通',webUrl:'/wapi/zpgeek/friend/add.json?jobId=job-a&securityId=sec-a&cid=2'}]},
+    {remindType:1,buttonList:[{text:'升级VIP',webUrl:'/web/geek/vip'},{text:'继续开聊',url:'/wapi/zpgeek/friend/add.json?jobId=job-a&securityId=sec-a&cid=3'}]},
+    {remindType:2,buttonList:[{text:'我知道了',webUrl:'/wapi/zpgeek/friend/add.json?jobId=job-a&securityId=sec-a&cid=4'}]},
+  ];
+  for(const dialog of variants){
+    const h=quotaSetup();let confirms=0;
+    h.context.contact.raw.zpData.bizData.chatRemindDialog=dialog;
+    h.context.fetch=async url=>{confirms++;assert.match(url,/\/wapi\/zpgeek\/friend\/add\.json\?.*cid=/);return{ok:true,status:200,text:async()=>JSON.stringify({code:0})};};
+    const result=await h.run('applyBossJob(job,detail)');
+    assert.equal(result.ok,true);assert.equal(confirms,1);assert.equal(h.chat.clicks(),1);
+  }
+});
+
+test('remindType=524288无链接单按钮「好」时，通过页面原生沟通按钮与官方提醒弹窗确认后发送',async()=>{
+  const h=quotaSetup();let startClicks=0,modalOkClicks=0,modalVisible=false;
+  h.context.contact.raw.zpData.bizData.chatRemindDialog={remindType:524288,buttonList:[{text:'好'}]};
+  const vis=()=>({getClientRects:()=>[{}],getBoundingClientRect:()=>({width:120,height:36}),hasAttribute:()=>false,getAttribute:()=>null,contains:()=>false});
+  const startBtn={...vis(),textContent:'立即沟通',click(){startClicks++;modalVisible=true;}};
+  const okBtn={...vis(),textContent:'好',click(){modalOkClicks++;modalVisible=false;startBtn.textContent='继续沟通';}};
+  const detailPane={...vis(),querySelectorAll:()=>[startBtn]};
+  const modal={...vis(),innerText:'温馨提示 您今天已与120位BOSS沟通，还剩30次沟通机会哦',querySelectorAll:()=>[okBtn]};
+  h.context.document.querySelectorAll=selector=>{
+    if(selector.includes('.job-detail-box'))return [detailPane];
+    if(selector.includes('.dialog-wrap'))return modalVisible?[modal]:[];
+    return [];
+  };
+  h.context.fetch=async()=>{throw Error('无链接提醒不应盲目直调接口');};
+  const result=await h.run('applyBossJob(job,detail)');
+  assert.equal(result.ok,true);assert.equal(startClicks,1);assert.equal(modalOkClicks,1);
+  assert.equal(h.reads(),1);assert.equal(h.chat.clicks(),1);
+  assert.equal(h.run('loadBossGreetingLedger()[job.encryptBossId].status'),'sent');
+});
+
+test('remindType=524288无链接但页面找不到原生沟通按钮时立即停止且零发送',async()=>{
+  const h=quotaSetup();
+  h.context.contact.raw.zpData.bizData.chatRemindDialog={remindType:524288,buttonList:[{text:'好'}]};
+  h.context.document.querySelectorAll=()=>[];
+  const result=await h.run('applyBossJob(job,detail)');
+  assert.equal(result.ok,false);assert.equal(result.needsAttention,true);
+  assert.match(result.message,/remindType=524288/);assert.equal(h.chat.clicks(),0);
+});
+
 test('额度提醒只接受当前岗位的原生确认按钮，拒绝外站、错岗位、未知按钮及重复参数',async()=>{
   for(const change of [
     d=>d.buttonList[0].webUrl='https://evil.example/wapi/zpgeek/friend/add.json?jobId=job-a&securityId=sec-a',

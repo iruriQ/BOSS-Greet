@@ -140,3 +140,17 @@ test('新一轮需用户手动开始，计数重置；每日上限仍优先限�
   assert.equal(nearDaily.run('state.submitted'), 1);
   assert.match(nearDaily.run('state.current'), /每日上限/);
 });
+
+test('今日累计从保存记录恢复，新一轮不清零，前一天的记录不算今天', async () => {
+  const h=setup({limit:2});
+  await h.run('startApply()');
+  const reloaded=setup();
+  for(const [key,value] of h.values) reloaded.values.set(key,structuredClone(value));
+  assert.equal(reloaded.run('loadHistory().dailyCount'),2);
+  reloaded.run('resetRunCounters()');
+  assert.equal(reloaded.run('state.applied'),0);
+  assert.equal(reloaded.run('loadHistory().dailyCount'),2);
+  reloaded.run('saveHistory({date:"2000-01-01",dailyCount:80,appliedKeys:["old-job"]})');
+  assert.equal(reloaded.run('loadHistory().dailyCount'),0);
+  assert.equal(reloaded.run('loadHistory().appliedKeys.length'),0);
+});

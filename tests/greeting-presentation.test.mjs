@@ -58,6 +58,7 @@ test('生成阶段统一正面表达且不新增风格核验，完整来源仍�
   assert.match(prompt,/真实曾任岗位/);assert.match(prompt,/不主动介绍学历/);
   assert.match(prompt,/不要写‘没有某类经验’/);assert.match(prompt,/总工作年限不等于某岗位或行业年限/);
   assert.match(prompt,/不能承诺无依据的业绩数字/);
+  assert.match(prompt,/具体交付物优先沿用原始资料中的名称和类型/);
   assert.match(prompt,/首句必须明确以‘我’为主语/);assert.match(prompt,/不写简历摘要/);
   assert.match(prompt,/不擅自改变任职时间/);assert.match(prompt,/不要每个分句都重复‘我’/);
   const input=JSON.parse(h.requests[0].messages[1].content);
@@ -73,6 +74,7 @@ test('事实修正沿用正面表达规则，不为建议另开风格改写轮�
   assert.equal(h.requests.length,1);assert.match(h.requests[0].messages[0].content,/不主动介绍学历/);
   assert.match(h.requests[0].messages[0].content,/实习、模拟、参与、协助/);
   assert.match(h.requests[0].messages[0].content,/首句必须明确以‘我’为主语/);
+  assert.match(h.requests[0].messages[0].content,/不得为了贴合岗位改成未经确认/);
 });
 
 test('本地简介补齐任职句的主语，保留当前或过去时态，不改角色、数字及原始简介',()=>{
@@ -95,6 +97,7 @@ test('学历句移除后仍以本人为主语，篇幅整理也收到自然消�
   h.run("config.candidateExperience='三年工作经验'");
   await h.run('compressBossGreeting(job,{postDescription:"合同资料整理"},getGreetingFacts(config),["E1","E2","E3"],config)');
   assert.match(h.requests[0].messages[0].content,/首句必须明确以‘我’为主语/);
+  assert.match(h.requests[0].messages[0].content,/不得为了贴合岗位改成未经确认/);
   assert.match(h.requests[0].messages[0].content,/避免把简历条目机械串联/);
 });
 

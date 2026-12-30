@@ -25,12 +25,23 @@ test('开聊前关闭原生自动招呼并重新读取确认，仅修改开关�
  assert.equal(h.calls[1].headers['Content-Type'],'application/x-www-form-urlencoded');
  assert.equal(h.run('opened'),1);assert.equal(h.run('sent'),1);
 });
-test('原生已关闭只读取一次；每个岗位重新确认，不使用旧缓存',async()=>{
- const h=setup([setting(0),setting(0)]);
+test('原生已关闭后在本轮缓存期内不再重复查询，重置或冲突后重新核验',async()=>{
+ const h=setup([setting(0),setting(0),setting(0)]);
  assert.equal((await h.run('applyBossJob(job,detail)')).ok,true);
  h.context.job={...fixtureJob,encryptBossId:'boss-b',encryptJobId:'job-b'};
  assert.equal((await h.run('applyBossJob(job,detail)')).ok,true);
- assert.equal(h.calls.length,2);assert.ok(h.calls.every(x=>!x.method));
+ assert.equal(h.calls.length,1);assert.ok(h.calls.every(x=>!x.method));
+ h.run('resetBossNativeGreetingCheck()');
+ h.context.job={...fixtureJob,encryptBossId:'boss-c',encryptJobId:'job-c'};
+ assert.equal((await h.run('applyBossJob(job,detail)')).ok,true);
+ assert.equal(h.calls.length,2);
+ h.run('sendBossGreetingInChat=async()=>{throw bossGreetingConflictError()}');
+ h.context.job={...fixtureJob,encryptBossId:'boss-d',encryptJobId:'job-d'};
+ assert.equal((await h.run('applyBossJob(job,detail)')).needsAttention,true);
+ h.run('sendBossGreetingInChat=async()=>({confirmed:true})');
+ h.context.job={...fixtureJob,encryptBossId:'boss-e',encryptJobId:'job-e'};
+ assert.equal((await h.run('applyBossJob(job,detail)')).ok,true);
+ assert.equal(h.calls.length,3);
 });
 test('关闭失败、状态未知、登录错误及关闭后仍开启时均阻止开聊和发送',async()=>{
  for(const responses of [[new Error('network')],[{code:35}],[{code:0,zpData:{greeting:{status:9}}}],[setting(1),{code:1}],[setting(1),{code:0},setting(1)]]){

@@ -1,6 +1,13 @@
 // BOSS web v6789 account-notify.dfd7a16b.js uses getGreetingList (GET)
 // and updateGreetingV2 (form POST) with {status, templateId}. Only the enable
 // flag is changed here; custom/saveV2 and all greeting text remain untouched.
+const BOSS_NATIVE_GREETING_CACHE_TTL_MS = 30 * 60 * 1000;
+let bossNativeGreetingConfirmedAt = 0;
+
+function resetBossNativeGreetingCheck() {
+  bossNativeGreetingConfirmedAt = 0;
+}
+
 async function requestBossGreetingSetting(path, options = {}) {
   assertBossPlatformReady();
   const Controller = window.AbortController || (typeof AbortController === "function" ? AbortController : null);
@@ -29,8 +36,14 @@ async function readBossNativeGreetingSetting() {
 
 async function ensureBossNativeGreetingDisabled(settings) {
   if (!settings.bossPersonalizedGreeting || settings.bossGreetingPreviewOnly) return;
+  assertBossPlatformReady();
+  const cacheAge = Date.now() - bossNativeGreetingConfirmedAt;
+  if (bossNativeGreetingConfirmedAt && cacheAge >= 0 && cacheAge < BOSS_NATIVE_GREETING_CACHE_TTL_MS) return;
   const current = await readBossNativeGreetingSetting();
-  if (!current.enabled) return;
+  if (!current.enabled) {
+    bossNativeGreetingConfirmedAt = Date.now();
+    return;
+  }
   assertBossPlatformReady();
   // Match the native switch's payload; do not save, replace or delete text.
   await requestBossGreetingSetting("/wapi/zpchat/greeting/updateGreetingV2", {
@@ -39,6 +52,7 @@ async function ensureBossNativeGreetingDisabled(settings) {
   });
   const confirmed = await readBossNativeGreetingSetting();
   if (confirmed.enabled) throw new Error("BOSS 自动招呼仍为开启状态，已阻止开聊，避免发送两条招呼");
+  bossNativeGreetingConfirmedAt = Date.now();
   log("info", "已关闭并确认 BOSS 自动招呼；本轮由助手发送话术，平台原有招呼正文未修改。关闭助手发送后，如需平台招呼，请在 BOSS 中重新启用。");
 }
 

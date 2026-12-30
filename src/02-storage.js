@@ -77,8 +77,16 @@
     output.maxApplyCount = normalizeApplyLimit(output.maxApplyCount);
     output.includeDescriptionKeywords = normalizeKeywordEntries(output.includeDescriptionKeywords);
     output.excludeDescriptionKeywords = normalizeKeywordEntries(output.excludeDescriptionKeywords);
+    output.excludeDescriptionSmartContext = output.excludeDescriptionSmartContext !== false;
+    output.includeTitleKeywords = normalizeKeywordEntries(output.includeTitleKeywords);
     output.excludeTitleKeywords = normalizeKeywordEntries(output.excludeTitleKeywords);
+    output.excludeTitleProtectSupport = output.excludeTitleProtectSupport !== false;
     output.bossCompanySizes = normalizeCompanySizes(output.bossCompanySizes);
+    output.bossListRefreshEnabled = output.bossListRefreshEnabled === true;
+    for (const [key, min, max] of [["bossListRefreshMinutes", 5, 60], ["bossListRefreshMax", 1, 10]]) {
+      const value = Number(output[key]);
+      output[key] = Number.isInteger(value) && value >= min && value <= max ? value : DEFAULT_CONFIG[key];
+    }
     // Timing is internal; discard old user-configurable interval values.
     for (const key of ["bossReadIntervalSec", "bossContactIntervalSec", "bossSendIntervalSec"]) delete output[key];
     output.dailyLimit = DEFAULT_CONFIG.dailyLimit;
@@ -109,6 +117,16 @@
     output.bossFixedGreetingConfirmed = output.bossFixedGreetingConfirmed === true &&
       Boolean(output.bossFixedGreeting.trim()) && output.bossFixedGreetingConfirmedText === output.bossFixedGreeting;
     if (!output.bossFixedGreetingConfirmed) output.bossFixedGreetingConfirmedText = "";
+    output.bossUnreadFollowUpEnabled = Object.prototype.hasOwnProperty.call(input || {}, "bossUnreadFollowUpEnabled")
+      ? output.bossUnreadFollowUpEnabled === true
+      : PERSONAL_BUILD;
+    for (const [key, min, max] of [["bossUnreadFollowUpDays", 1, 30], ["bossUnreadFollowUpMaxPerRun", 1, 10]]) {
+      const value = Number(output[key]);
+      output[key] = Number.isInteger(value) && value >= min && value <= max ? value : DEFAULT_CONFIG[key];
+    }
+    output.bossUnreadFollowUpText = Object.prototype.hasOwnProperty.call(input || {}, "bossUnreadFollowUpText")
+      ? (typeof output.bossUnreadFollowUpText === "string" ? output.bossUnreadFollowUpText.slice(0, 500) : "")
+      : PERSONAL_UNREAD_FOLLOWUP_TEXT;
     output.rememberGreetingKey = output.rememberGreetingKey === true;
     output.greetingOpening = typeof output.greetingOpening === "string" ? output.greetingOpening.replace(/\s+/g, " ").trim().slice(0, 30) : "";
     const length = Number(output.bossGreetingMaxLength);
@@ -185,6 +203,21 @@
     return history.appliedKeys.includes(getJobUniqueKey(job));
   }
 
+  function loadBossFollowUpDaily() {
+    const today = getToday();
+    const saved = gmGet(FOLLOWUP_DAILY_KEY, null) || {};
+    if (saved.date !== today) return { date: today, count: 0 };
+    const count = Number(saved.count);
+    return { date: today, count: Number.isInteger(count) && count > 0 ? count : 0 };
+  }
+
+  function recordBossFollowUpDaily() {
+    const daily = loadBossFollowUpDaily();
+    daily.count += 1;
+    gmSet(FOLLOWUP_DAILY_KEY, daily);
+    return daily;
+  }
+
   // =====================================================================
   // 断点续跑：智联翻页会整页跳转，用 GM 存储把运行状态带到下一页
   // =====================================================================
@@ -207,10 +240,15 @@
       submitted: state.submitted,
       roundLimit: state.roundLimit || config.maxApplyCount,
       skipped: state.skipped,
+      skipReasons: state.skipReasons && typeof state.skipReasons === "object" ? { ...state.skipReasons } : {},
       failed: state.failed,
       previewed: state.previewed,
+      followedUp: state.followedUp,
+      followUpChecked: state.followUpChecked,
       current: state.current,
       processedKeys: Array.from(state.processedKeys),
+      ...(platformId === "boss" ? { bossSeenJobIds: Array.from(state.bossSeenJobIds),
+        bossListRefresh: state.bossListRefresh ? { ...state.bossListRefresh } : null } : {}),
       ...extra,
     };
   }
@@ -228,9 +266,12 @@
     if (!saved || typeof saved !== "object") return null;
     // 多标签页场景下不要消费其它平台的续跑状态。
     if (saved.platform !== getPlatformId()) return null;
+    const listRefreshResume = saved.phase === "boss-list-refresh" || saved.bossListRefresh?.count > 0;
+    if (listRefreshResume && saved.bossListRefresh?.tabId !== bossListRefreshTabId()) return null;
     // 只消费一次，避免后续页面重复自动启动
     gmSet(RESUME_KEY, null);
     const age = Date.now() - Number(saved.updatedAt || 0);
     if (!Number.isFinite(age) || age < 0 || age > 10 * 60 * 1000) return null;
+    if (listRefreshResume && !canResumeBossListRefresh(saved)) return null;
     return saved;
   }

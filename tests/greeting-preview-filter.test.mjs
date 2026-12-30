@@ -25,7 +25,7 @@ test('跳过首个远距离岗位、关键词/规模/活跃度/在线/已投记�
     filterBossHomeDistance=job=>job.tooFar?{ok:false,reason:'超过10公里'}:{ok:true};
     gmSet('preview-history',{date:getToday(),dailyCount:1,appliedKeys:[getJobUniqueKey(jobs[6])]});
     state.scanned=17;state.applied=2;state.previewed=4;state.processedKeys.add('existing');`);
-  const values=JSON.stringify([...h.values].filter(([key])=>!key.endsWith(':boss-job-gap-v2'))); const config=h.run('JSON.stringify(config)');
+  const values=JSON.stringify([...h.values].filter(([key])=>!key.endsWith(':boss-job-gap-v3'))); const config=h.run('JSON.stringify(config)');
   await h.run('previewBossGreeting()');
   assert.deepEqual(h.generated,['valid']);
   assert.equal(h.pages.length,0);
@@ -33,14 +33,14 @@ test('跳过首个远距离岗位、关键词/规模/活跃度/在线/已投记�
   assert.equal(h.run('state.greetingPreviewError'),'');
   assert.deepEqual(Array.from(h.run('[state.scanned,state.applied,state.previewed,state.submitted]')),[17,2,4,0]);
   assert.deepEqual(Array.from(h.run('state.processedKeys')),['existing']);
-  assert.equal(JSON.stringify([...h.values].filter(([key])=>!key.endsWith(':boss-job-gap-v2'))),values);assert.equal(h.run('JSON.stringify(config)'),config);assert.equal(h.calls.length,0);
+  assert.equal(JSON.stringify([...h.values].filter(([key])=>!key.endsWith(':boss-job-gap-v3'))),values);assert.equal(h.run('JSON.stringify(config)'),config);assert.equal(h.calls.length,0);
 });
-test('当前批次没有匹配项时只读加载更多，跨批次去重，下一批匹配岗位可预览',async()=>{
+test('当前批次没有匹配项时只读加载更多，跨批次去重，卡片规模不符零详情请求，下一批匹配岗位可预览',async()=>{
   const h=setup();const wrong=h.job('first',{brandScaleName:'20-99人'});h.context.jobs=[wrong];
   h.run(`config.bossCompanySizes=['100-499人']`);
   h.context.adapter.nextPage=async options=>{h.pages.push(options);h.context.jobs=[wrong,h.job('next')];return true;};
   await h.run('previewBossGreeting()');
-  assert.deepEqual(h.generated,['next']);assert.deepEqual(h.reads,['first','next']);assert.equal(h.pages[0].probe,true);
+  assert.deepEqual(h.generated,['next']);assert.deepEqual(h.reads,['next']);assert.equal(h.pages[0].probe,true);
   assert.equal(h.run('state.processedKeys.size'),0);
 });
 test('预览先排除岗位名称，命中标题不读取详情也不生成，继续找到可投岗位',async()=>{
@@ -49,6 +49,13 @@ test('预览先排除岗位名称，命中标题不读取详情也不生成，�
   await h.run('previewBossGreeting()');
   assert.deepEqual(h.reads,['valid']);assert.deepEqual(h.generated,['valid']);assert.equal(h.calls.length,0);
   assert.match(h.run('state.greetingPreviewProgress'),/已检查 2 个/);assert.equal(h.run('state.submitted'),0);
+});
+test('预览名称必须包含词与排除词同时生效，非匹配标题零详情请求并继续找匹配项',async()=>{
+  const h=setup();h.context.jobs=[h.job('wrong-title',{jobName:'行政助理'}),h.job('excluded',{jobName:'商务销售'}),h.job('valid',{jobName:'商务助理'})];
+  h.run(`config.includeTitleKeywords=['商务','项目助理'];config.excludeTitleKeywords=['销售'];config.includeDescriptionKeywords=['合同']`);
+  await h.run('previewBossGreeting()');
+  assert.deepEqual(h.reads,['valid']);assert.deepEqual(h.generated,['valid']);assert.equal(h.calls.length,0);
+  assert.match(h.run('state.greetingPreviewProgress'),/已检查 3 个/);assert.equal(h.run('state.submitted'),0);
 });
 test('全部不符合或详情读取失败时不生成，展示汇总原因，不把首个失败当作整个预览失败',async()=>{
   const h=setup();h.context.jobs=[h.job('small',{brandScaleName:'20-99人'}),h.job('unreadable')];
@@ -74,10 +81,10 @@ test('全局配置错误在扫描前报出；符合条件后的模型错误直�
   h.run(`config.bossFixedGreeting='您好！';prepareBossGreeting=async()=>{throw Error('HTTP 401')}`);
   await h.run('previewBossGreeting()');assert.deepEqual(h.reads,['first']);assert.match(h.run('state.greetingPreviewError'),/HTTP 401/);
 });
-test('预览查找达到上限明确提示，不自动放宽筛选或无限翻页',async()=>{
+test('预览查找达到上限明确提示，不自动放宽筛选或无限翻页，卡片可判定的规模不符零详情请求',async()=>{
   const h=setup();h.context.jobs=Array.from({length:201},(_,i)=>h.job(String(i),{brandScaleName:'20-99人'}));
   h.run(`config.bossCompanySizes=['100-499人']`);await h.run('previewBossGreeting()');
-  assert.equal(h.reads.length,200);assert.deepEqual(h.generated,[]);assert.match(h.run('state.greetingPreviewError'),/已检查 200 个/);
+  assert.equal(h.reads.length,0);assert.deepEqual(h.generated,[]);assert.match(h.run('state.greetingPreviewError'),/已检查 200 个/);
 });
 test('连续三次读取错误停止扫描，验证错误首次即停止，避免继续反复请求',async()=>{
   for(const blocked of [false,true]){

@@ -70,6 +70,55 @@ test('只读加载检查忽略已有卡片，只在真正新增岗位后报告�
   assert.equal(h.calls.length,0);
 });
 
+test('只读检查遇到初始hasMore=false仍实际滚动，能发现延迟追加的岗位',async()=>{
+  const h=setup({hasMore:false,onSleep({fixture,add}){
+    if(fixture.polls===8)add('late-probe-job');
+  }});
+  h.run('state.processedKeys.clear()');
+  assert.equal(await h.run('goBossNextPageOrScroll({probe:true})'),true);
+  assert.equal(h.fixture.events,1);
+  assert.equal(h.fixture.scrolls,1);
+  assert.equal(h.fixture.polls,8);
+  assert.equal(h.run('state.processedKeys.size'),0);
+  assert.equal(h.calls.length,0);
+  assert.equal(h.run('state.applied'),0);
+});
+
+test('43张未扫描卡片的只读检查不再把旧状态当作已验证全站结束',async()=>{
+  const h=setup({hasMore:false});
+  for(let i=1;i<43;i++)h.add(`existing-${i}`);
+  h.run('state.processedKeys.clear()');
+  assert.equal(await h.run('goBossNextPageOrScroll({probe:true})'),false);
+  assert.equal(h.fixture.events,1);
+  assert.equal(h.fixture.polls,11);
+  assert.equal(h.view.hasMore,false);
+  assert.equal(h.run('state.processedKeys.size'),0);
+  assert.equal(h.run('state.scanned'),0);
+  assert.equal(h.run('state.skipped'),0);
+  assert.equal(h.calls.length,0);
+  assert.match(h.run('state.paginationStopReason'),/未发现新增岗位.*已有 43 个.*尚待扫描 43 个/);
+  assert.match(h.fixture.logs.at(-1).message,/不代表全站岗位已筛完/);
+});
+
+test('只读检查遇到验证或用户停止时不触发滚动',async()=>{
+  const stopped=setup({hasMore:false});stopped.run('state.stopping=true');
+  assert.equal(await stopped.run('goBossNextPageOrScroll({probe:true})'),false);
+  assert.equal(stopped.fixture.events,0);
+  const guarded=setup({hasMore:false});
+  guarded.run('assertBossPlatformReady=()=>{throw new Error("请完成验证")}');
+  await assert.rejects(guarded.run('goBossNextPageOrScroll({probe:true})'),/验证/);
+  assert.equal(guarded.fixture.events,0);
+});
+
+test('只读检查没有滚动目标时报告无法验证，不认定列表结束',async()=>{
+  const h=setup({hasMore:false});
+  h.run('document.scrollingElement=null;document.documentElement=null');
+  assert.equal(await h.run('goBossNextPageOrScroll({probe:true})'),false);
+  assert.equal(h.fixture.events,0);
+  assert.equal(h.run('state.paginationRetryable'),true);
+  assert.match(h.run('state.paginationStopReason'),/无法验证/);
+});
+
 test('加载期间手动停止时保留手动停止原因',async()=>{
   const h=setup();
   h.context.adapter={id:'boss',getCards:()=>h.fixture.cards,buildJob:card=>card.job,nextPage:async()=>{
@@ -77,4 +126,34 @@ test('加载期间手动停止时保留手动停止原因',async()=>{
   }};
   await h.run('runApplyLoop(adapter)');
   assert.equal(h.run('state.current'),'已手动停止');
+});
+
+test('隐藏标签页滚动直接触底并改用 auto 行为，避免后台冻结 smooth 滚动',async()=>{
+  const h=setup();
+  const behaviors=[];
+  h.context.document.hidden=true;
+  h.context.document.documentElement.scrollTop=200;
+  h.context.window.scrollTo=(opts)=>{
+    h.fixture.scrolls++;
+    behaviors.push(opts?.behavior);
+  };
+  h.context.window.dispatchEvent=()=>{
+    h.fixture.events++;
+    assert.equal(h.context.document.documentElement.scrollTop,1000);
+    h.add('loaded-after-instant');
+  };
+  assert.equal(await h.run('goBossNextPageOrScroll()'),true);
+  assert.equal(behaviors[0],'auto');
+  assert.equal(h.fixture.events,1);
+});
+
+test('后台定时器被节流到每分钟1次时，翻页等待按真实时钟收口而非死等60轮',async()=>{
+  let now=1_000_000;
+  const h=setup({onSleep(){ now+=60_000; }});
+  h.context.Date={now:()=>now};
+  h.context.window.dispatchEvent=()=>{h.fixture.events++;}; // 模拟仍未加载出新岗位
+  assert.equal(await h.run('goBossNextPageOrScroll()'),false);
+  assert.ok(h.fixture.polls<=3,`expected <=3 throttled polls, got ${h.fixture.polls}`);
+  assert.equal(h.fixture.scrolls,2);
+  assert.match(h.run('state.paginationStopReason'),/加载超时/);
 });

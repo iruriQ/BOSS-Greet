@@ -123,6 +123,19 @@ test('列表加载超时可自动续跑，但确认列表结束时不重新启�
   assert.equal(calls,1);assert.equal(h.waits.length,0);
 });
 
+test('后台标签页定时器节流时，自动恢复倒计时按真实时钟收口而非拖成几十分钟',async()=>{
+  let now=2_000_000;
+  const h=setup([503,200]);
+  const RealDate=h.context.Date;
+  h.context.Date=class extends RealDate{static now(){return now;}};
+  h.run('state.running=true');
+  h.context.sleep=async ms=>{h.waits.push(ms);now+=60_000;};
+  await h.run('handleOneJob(job,adapter)');
+  assert.equal(h.requests.length,2);
+  assert.equal(h.waits.length,1);
+  assert.equal(h.run('sent'),1);
+});
+
 test('关闭自动恢复时临时故障仍停止，不自动续跑',async()=>{
   const h=setup([503,200]);h.run('config.autoRecoveryEnabled=false;state.running=true');
   await h.run('handleOneJob(job,adapter)');

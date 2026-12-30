@@ -1,13 +1,18 @@
 // 自动恢复只重试未开聊、未发送的模型请求或列表加载，不重试投递本身。
 const AUTO_RECOVERY_DELAYS = [30, 60, 120];
 const GREETING_SECRET_KEY = `${APP_ID}:ai-key`;
-const BOSS_JOB_GAP_KEY = `${APP_ID}:boss-job-gap-v2`;
-const BOSS_PAUSE_SECONDS = Object.freeze({ min: 1, max: 3 });
+const BOSS_JOB_GAP_KEY = `${APP_ID}:boss-job-gap-v3`;
+const BOSS_CONTACT_GAP_KEY = `${APP_ID}:boss-contact-gap-v1`;
+const BOSS_READ_GAP_MS = Object.freeze({ min: 4000, max: 9000 });
+const BOSS_CONTACT_GAP_MS = Object.freeze({ min: 18000, max: 35000 });
+const BOSS_SEND_PAUSE_MS = Object.freeze({ min: 3000, max: 7000 });
+const BOSS_PAGE_GAP_MS = Object.freeze({ min: 5000, max: 10000 });
 const BOSS_PLATFORM_PAUSE_KEY = `${APP_ID}:boss-platform-pause`;
 
 function stopForBossPlatform(reason) {
   const message = reason || "BOSS 出现登录或验证提示，请处理后手动重新开始";
   gmSet(BOSS_PLATFORM_PAUSE_KEY, { reason: message, at: Date.now() });
+  if (typeof resetBossNativeGreetingCheck === "function") resetBossNativeGreetingCheck();
   state.stopping = true;
   state.pendingResume = null;
   state.current = message;
@@ -31,17 +36,20 @@ function beginManualBossAction() {
   if (gmGet(BOSS_PLATFORM_PAUSE_KEY, null)) gmSet(BOSS_PLATFORM_PAUSE_KEY, null);
 }
 
-function createBossPausePlan() {
-  const seconds = BOSS_PAUSE_SECONDS.min + Math.floor(Math.random() *
-    (BOSS_PAUSE_SECONDS.max - BOSS_PAUSE_SECONDS.min + 1));
+function createBossPausePlan(range = BOSS_READ_GAP_MS) {
+  const durationMs = range.min + Math.round(Math.random() * (range.max - range.min));
   const startedAt = Date.now();
-  return { startedAt, seconds, dueAt: startedAt + seconds * 1000 };
+  return { startedAt, durationMs, dueAt: startedAt + durationMs };
 }
 
 function markBossJobFinished() {
-  // A single gap per completed candidate, shared with preview and across reloads.
-  // Old per-operation deadlines are deliberately not reused after this migration.
-  gmSet(BOSS_JOB_GAP_KEY, createBossPausePlan());
+  // Persisted per-candidate detail gap shared with preview and across reloads.
+  gmSet(BOSS_JOB_GAP_KEY, createBossPausePlan(BOSS_READ_GAP_MS));
+}
+
+function markBossContactFinished() {
+  // Minimum cooldown between consecutive BOSS conversation opens across reloads.
+  gmSet(BOSS_CONTACT_GAP_KEY, createBossPausePlan(BOSS_CONTACT_GAP_MS));
 }
 
 async function waitForBossPause(plan, label, root = document) {
@@ -57,26 +65,32 @@ async function waitForBossPause(plan, label, root = document) {
   } finally { state.bossPacingMessage = ""; renderPanel(); }
 }
 
-async function waitForBossJobGap() {
-  assertBossPlatformReady();
-  const plan = gmGet(BOSS_JOB_GAP_KEY, null);
-  if (!plan || !Number.isInteger(plan.seconds) || plan.seconds < 1 || plan.seconds > 3 ||
-      !Number.isFinite(plan.startedAt) || plan.dueAt !== plan.startedAt + plan.seconds * 1000) return;
+async function waitForStoredBossGap(storageKey, range, label, root = document) {
+  assertBossPlatformReady(root);
+  const plan = gmGet(storageKey, null);
+  if (!plan || !Number.isFinite(plan.durationMs) || plan.durationMs < range.min || plan.durationMs > range.max ||
+      !Number.isFinite(plan.startedAt) || plan.dueAt !== plan.startedAt + plan.durationMs) return;
   // Retain the draw if the system clock moves backwards, without a huge wait.
   if (plan.startedAt > Date.now()) {
-    plan.startedAt = Date.now(); plan.dueAt = plan.startedAt + plan.seconds * 1000;
-    gmSet(BOSS_JOB_GAP_KEY, plan);
+    plan.startedAt = Date.now(); plan.dueAt = plan.startedAt + plan.durationMs;
+    gmSet(storageKey, plan);
   }
-  await waitForBossPause(plan, "进入下一岗位前等待");
+  await waitForBossPause(plan, label, root);
 }
 
-async function waitForBossOperation(kind, { root = document, settings = config } = {}) {
-  if (!["read", "contact", "send"].includes(kind)) throw new Error("未知 BOSS 操作类型");
+async function waitForBossJobGap() {
+  await waitForStoredBossGap(BOSS_JOB_GAP_KEY, BOSS_READ_GAP_MS, "进入下一岗位前等待");
+}
+
+async function waitForBossOperation(kind, { root = document } = {}) {
+  if (!["read", "contact", "send", "page"].includes(kind)) throw new Error("未知 BOSS 操作类型");
   assertBossPlatformReady(root);
-  // Reading, opening a conversation and fixed/native greetings add no delay.
-  // Only an AI greeting that is ready to send gets its own fresh 1–3s pause.
-  if (kind === "send" && settings.bossGreetingMode === "ai") {
-    await waitForBossPause(createBossPausePlan(), "AI 话术已核验，发送前等待", root);
+  if (kind === "contact") {
+    await waitForStoredBossGap(BOSS_CONTACT_GAP_KEY, BOSS_CONTACT_GAP_MS, "发起下一次沟通前等待", root);
+  } else if (kind === "send") {
+    await waitForBossPause(createBossPausePlan(BOSS_SEND_PAUSE_MS), "发送招呼语前等待", root);
+  } else if (kind === "page") {
+    await waitForBossPause(createBossPausePlan(BOSS_PAGE_GAP_MS), "翻页前等待", root);
   }
 }
 
@@ -131,13 +145,17 @@ function deferRunForGreetingKey(saved) {
 }
 
 function resumeAfterGreetingKey() {
-  if (!greetingAPIKey || !config.autoRecoveryEnabled || !state.pendingResume || state.running || state.previewing) return;
+  if (!greetingAPIKey || !canAutomaticallyResumeRun(state.pendingResume) || !state.pendingResume || state.running || state.previewing) return;
   const blocked = autoRecoveryBlockReason();
   if (blocked) { state.current = blocked; log("warn", blocked); renderPanel(); return; }
   startApply({ resume: state.pendingResume }).catch(error => {
     log("error", `恢复任务失败：${error.message || error}`);
     renderPanel();
   });
+}
+
+function canAutomaticallyResumeRun(saved) {
+  return config.autoRecoveryEnabled || (typeof canResumeBossListRefresh === "function" && canResumeBossListRefresh(saved));
 }
 
 function bossVisibleBlockReason(root = document) {
@@ -186,13 +204,16 @@ async function waitForAutoRecovery(attempt, label) {
   state.recovering = true;
   log("warn", `${label}，${seconds} 秒后自动恢复（第 ${attempt + 1}/${AUTO_RECOVERY_DELAYS.length} 次）；可点击停止取消`);
   try {
-    for (let remaining = seconds; remaining > 0; remaining--) {
+    const deadline = Date.now() + seconds * 1000;
+    let remaining = seconds;
+    while (remaining > 0) {
       if (state.stopping || !config.autoRecoveryEnabled) return false;
       const blocked = autoRecoveryBlockReason();
       if (blocked) { state.current = blocked; state.stopping = true; log("warn", blocked); return false; }
       state.current = `${label}，${remaining} 秒后自动恢复（${attempt + 1}/${AUTO_RECOVERY_DELAYS.length}）`;
       renderPanel();
       await sleep(1000);
+      remaining = Math.min(remaining - 1, Math.ceil((deadline - Date.now()) / 1000));
     }
     return !state.stopping && config.autoRecoveryEnabled;
   } finally { state.recovering = false; renderPanel(); }

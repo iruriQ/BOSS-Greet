@@ -25,8 +25,30 @@ test('重大夸大先修正一次再独立复核，预览不另找岗位也不�
  const result=await h.run('prepareBossGreeting(job,detail,config)');assert.equal(result.text,fixed.text);assert.equal(result.proofread.repairRounds,1);
  assert.equal(h.requests.length,3);assert.equal(h.opened(),0);assert.equal(h.sent(),0);
  const repair=JSON.parse(h.requests[1].messages[1].content),review=JSON.parse(h.requests[2].messages[1].content);
- assert.match(repair.findings.join(),/独立主导/);assert.equal(repair.candidateFacts.length,5);assert.deepEqual(review.candidateFacts.map(f=>f.id),['E3']);
+ assert.match(repair.findings.join(),/独立主导/);assert.equal(repair.candidateFacts.length,5);assert.deepEqual(review.candidateFacts.map(f=>f.id),['E1','E2','E3','E4','E5']);
  assert.equal(review.greeting,fixed.text);assert.equal(h.run('config.candidateProfile'),before);
+});
+test('核验可定位未引用的已确认依据，不读取未应用的导入草稿',async()=>{
+ const finding={verdict:'repair',majorErrors:[{category:'responsibility_inflated',draftQuote:'独立主导12款应用上线',sourceQuote:'协助整理上线材料，不独立负责上线。',reason:'已有资料只支持协助'}],suggestions:[]};
+ const h=setup([finding]);
+ h.run('config.candidateProfile += "\\n协助整理上线材料，不独立负责上线。";state.resumeImport={draftText:"独立主导所有上线项目，创建项目费用台账。"}');
+ const result=await h.run('requestGreetingReview(draft.text,draft,job,detail,config,false)');
+ assert.equal(result.verdict,'repair');assert.equal(h.requests.length,1);
+ const input=JSON.parse(h.requests[0].messages[1].content);
+ assert.deepEqual(input.evidenceIds,['E3']);
+ assert.equal(input.candidateFacts.at(-1).text,finding.majorErrors[0].sourceQuote);
+ assert.ok(!JSON.stringify(input).includes('独立主导所有上线项目'));
+});
+test('无依据新增的费用台账修正回已确认付款看板，通过后只发送修正文',async()=>{
+ const original={text:'您好，我有五年以上工作经验。搭建项目费用台账，支持费用跟踪。期待沟通。',evidenceIds:['E1']};
+ const corrected={text:'您好，我有五年以上工作经验。搭建年度付款看板，支持费用跟踪。期待沟通。',evidenceIds:['E2']};
+ const finding={verdict:'repair',majorErrors:[{category:'fabricated_experience',draftQuote:'搭建项目费用台账',sourceQuote:'搭建年度付款看板，支持费用跟踪。',reason:'原始资料只支持付款看板，未确认搭建费用台账'}],suggestions:[]};
+ const h=setup([finding,corrected,pass]);h.context.draft=original;
+ h.run('config.candidateProfile="跟踪预算与付款节点，支持费用追溯。\\n搭建年度付款看板，支持费用跟踪。"');
+ const result=await h.run('applyBossJob(job,detail)');
+ assert.equal(result.ok,true);assert.equal(h.sent(),1);assert.equal(h.delivered(),corrected.text);
+ assert.equal(h.requests.length,3);
+ assert.deepEqual(JSON.parse(h.requests[2].messages[1].content).evidenceIds,['E2']);
 });
 test('正式投递只发送核验通过的修正文一次，下一次仍去重',async()=>{
  const h=setup([major,fixed,pass]);assert.equal((await h.run('applyBossJob(job,detail)')).ok,true);

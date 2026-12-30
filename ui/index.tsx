@@ -174,9 +174,27 @@ function Filters() {
     </Disclosure>
     <CheckField name="onlyOnlineBoss">{model.onlineLabel}</CheckField>
     {model.platformId === "boss" && <p className="nova-help">根据 BOSS 直聘显示的 HR／招聘方在线标记筛选；未显示在线或无法确认时跳过。</p>}
-    <KeywordFields name="excludeTitleKeywords" label="岗位名称排除关键词" help="每框一个词，只检查岗位名称；命中任意一个就跳过，即使岗位详情命中包含词也不投。留空不筛选名称。" />
+    <KeywordFields name="includeTitleKeywords" label="岗位名称必须包含的词" help="每框一个词，只检查岗位名称；多个词命中任意一个即可，留空表示不限。名称排除词仍然生效，详情或公司名称命中不能代替。" />
+    <KeywordFields name="excludeTitleKeywords" label="岗位名称排除关键词" help="每框一个词，只检查岗位名称；命中任意一个就跳过，即使命中名称或详情包含词也不投。留空不按排除词筛选。" />
+    <div className="nova-filter-guard">
+      <CheckField name="excludeTitleProtectSupport">保护支持类岗位名称（如销售助理 / 销售支持 / 销售运营）</CheckField>
+      <p className="nova-help">名称排除词命中“销售 / BD / 拓展”等词，但岗位属于助理、支持、运营、内勤或文员类时自动放行；同时命中经理、英语、实习、电销等其他排除词仍拦截。</p>
+    </div>
+    {model.platformId === "boss" && <Disclosure title="岗位列表定时刷新" icon={RefreshCw} open={Boolean(model.config.bossListRefreshEnabled)}>
+      <CheckField name="bossListRefreshEnabled">定时刷新当前岗位列表</CheckField>
+      <Field name="bossListRefreshMinutes" label="最短刷新间隔（分钟）" type="number" min={5} max={60} step={1}
+        help="默认 10 分钟，可设 5—60 分钟。到时间后，完成当前批岗位再刷新；列表读完则等待倒计时。" />
+      <Field name="bossListRefreshMax" label="本轮最多刷新次数" type="number" min={1} max={10} step={1}
+        help="默认 3 次，可设 1—10 次。刷新不重置本轮投递名额；已处理岗位按岗位 ID 去重，点击停止取消等待。" />
+      <p className="nova-help">先在网页搜索“商务支持”或“商务运营”，并在名称包含词中分别填写；刷新只重新获取当前搜索结果，不能保证最新发布，也不能切换成手机端推荐。发布未提供时间时，不用 HR 活跃时间代替。</p>
+      <p className="nova-help">仅在手动开始的一轮任务中生效；投递中不刷新，达到投递／每日上限或遇到验证就停止。未保存的 AI 密钥会在整页刷新后丢失，届时需重新填写才能继续。</p>
+    </Disclosure>}
     <KeywordFields name="includeDescriptionKeywords" label="岗位详情包含关键词" help="每框一个词，命中任意一个即可。留空表示不限。" />
     <KeywordFields name="excludeDescriptionKeywords" label="岗位详情排除关键词" help="有包含词时以包含词为准，同时命中也可投；未填包含词时，命中任意排除词则跳过。" />
+    <div className="nova-filter-guard">
+      <CheckField name="excludeDescriptionSmartContext">智能避开详情否定/协作语境（防误杀）</CheckField>
+      <p className="nova-help">自动忽略“非电销 / 无销售指标 / 无需口语 / 配合 BD 团队”等否定或协作表述，英文词（如 BD）按完整单词匹配；正面要求电销、口语或独立洽谈仍严格拦截。</p>
+    </div>
     {model.platformId === "boss" && <CompanySizes />}
     {model.platformId === "boss" && <Disclosure title="距家距离筛选" icon={MapPin} open={Boolean(model.config.bossDistanceEnabled)}>
       <CheckField name="bossDistanceEnabled">只投递距家范围内的岗位</CheckField>
@@ -308,6 +326,16 @@ function GreetingSettings() {
         </Disclosure>
       </>}
     </>}
+    <Disclosure title="未读打招呼顺手复联" icon={MessageSquare} open={Boolean(model.config.bossUnreadFollowUpEnabled)}>
+      <CheckField name="bossUnreadFollowUpEnabled">扫描到已投岗位时，对未读且未回的在线 HR 顺手复联</CheckField>
+      <p className="nova-help">仅当原打招呼已未读满设定天数、对方 0 回复（含不合适/自动回复均跳过）、我方仅发过 1 条且 HR 当前在线时才补发；同一位 HR 终身最多复联 1 次，不消耗每日 150 次新开聊额度。</p>
+      <Field name="bossUnreadFollowUpDays" label="至少未读几天后复联（1—30 天）" type="number" min={1} max={30} step={1}
+        help="默认 3 天（72 小时）。未满天数直接本地跳过，不重复查聊天记录。" />
+      <Field name="bossUnreadFollowUpMaxPerRun" label="每轮最多顺手复联条数（1—10 条）" type="number" min={1} max={10} step={1}
+        help={`安全推荐每轮 5 条；全天跨轮硬上限 ${model.followUpDailyLimit ?? 10} 条（今日已复联 ${model.followUpDailyCount ?? 0} 条）。`} />
+      <Field name="bossUnreadFollowUpText" label="未读复联文案（可随时修改）" area maxLength={500}
+        help="最多 500 字，按原文发送；留空则不复联。" />
+    </Disclosure>
     <Disclosure title="自动恢复" icon={RotateCcw}>
       <CheckField name="autoRecoveryEnabled">临时故障自动恢复（最多 3 次）</CheckField>
       <p className="nova-help">等待 30/60/120 秒恢复列表或模型连接故障。验证码、平台限制、发送结果不明、完成或手动停止时不会重启。</p>
@@ -394,6 +422,14 @@ function App() {
   host.dataset.homeSetup = String(model.homeSetup);
   host.classList.toggle("is-collapsed", model.collapsed);
   const busy = model.running || model.previewing || model.resumeImport?.busy;
+  const skipReasonOrder = ["已投过/老HR", "标题排除", "详情排除", "超距", "猎头", "规模/在线/活跃", "其他"];
+  const skipEntries = Object.entries(model.skipReasons || {})
+    .filter(([, count]) => Number(count) > 0)
+    .sort(([a], [b]) => {
+      const ia = skipReasonOrder.indexOf(a);
+      const ib = skipReasonOrder.indexOf(b);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    });
   const navigation = [
     ...preferences.settingsOrder.flatMap(id => id === "filters"
       ? [{ id: "filters", label: "投递设置", icon: ListFilter }]
@@ -449,8 +485,21 @@ function App() {
                   <b>{model.counters[key as keyof PanelModel["counters"]]}</b></div>;
               })}
             </div>
+            {skipEntries.length > 0 && <div className="nova-skip-breakdown" aria-label="本轮跳过原因分布">
+              <span className="nova-skip-title">跳过分布</span>
+              <div className="nova-skip-tags">
+                {skipEntries.map(([label, count]) => <span className="nova-skip-tag" key={label}>{label} <b>{count}</b></span>)}
+              </div>
+            </div>}
+            <div className="nova-daily-total" role="group" aria-label="今日累计投递"
+              title="统计当前浏览器中本助手今日已确认建立沟通的岗位，多轮累计；不含手动投递或其他设备记录。扫描、跳过及只预览不计入。">
+              <span>今日累计投递 <b data-daily-count>{model.dailyCount}</b> 个</span>
+              <span className="nova-daily-limit">每日上限 {model.dailyLimit}</span>
+            </div>
             <div className="nova-current aj-current"><span title={model.current}><Activity size={14} /><span className="nova-current-message">{model.current}</span></span>
-              <span className="nova-current-detail">失败 {model.counters.failed} · 预览 {model.counters.previewed} · 今日 {model.dailyCount}/{model.dailyLimit}
+              <span className="nova-current-detail">失败 {model.counters.failed} · 预览 {model.counters.previewed}
+                {(Number(model.counters.followedUp) > 0 || (Boolean(model.config.bossUnreadFollowUpEnabled) && Number(model.followUpDailyCount) > 0)) &&
+                  ` · 复联 ${model.counters.followedUp || 0}（今日 ${model.followUpDailyCount || 0}/${model.followUpDailyLimit || 10}）`}
                 {` · 本轮进度 ${model.roundUsed ?? model.counters.applied}/${model.roundLimit || model.config.maxApplyCount || 20}`}
                 {model.remainingQuota !== null && ` · 平台剩余 ${model.remainingQuota}`}</span></div>
             </section>

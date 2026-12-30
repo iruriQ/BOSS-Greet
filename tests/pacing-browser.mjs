@@ -29,7 +29,7 @@ try{
  assert.equal(await page.evaluate(()=>window.nativeClicks.length),0);
  await page.click('[data-action="stop"]');await page.waitForFunction(()=>!window.__pacing.state().previewing);assert.equal(await page.evaluate(()=>window.nativeClicks.length),0);
  const start=Date.now();await page.click('[data-action="preview-greeting"]');await page.waitForFunction(()=>!window.__pacing.state().previewing,{timeout:20000});
- assert.ok(Date.now()-start>=1800,'抽中2秒时按真实计时等待后才切换下一岗位');assert.equal(await page.evaluate(()=>window.nativeClicks.length),1);
+ assert.ok(Date.now()-start>=6000,'抽中6.5秒时按真实计时等待后才切换下一岗位');assert.equal(await page.evaluate(()=>window.nativeClicks.length),1);
  assert.match(await page.$eval('.nova-preview-job',e=>e.textContent),/近岗位/);
  await page.click('[data-action="preview-greeting"]');await page.waitForFunction(()=>window.__pacing.state().bossPacingMessage.includes('进入下一岗位前等待'));
  await page.evaluate(()=>{const dialog=document.createElement('div');dialog.setAttribute('role','alert');dialog.textContent='异常登录，请完成安全验证';document.body.append(dialog);});

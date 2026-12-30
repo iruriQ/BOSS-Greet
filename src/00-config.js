@@ -7,12 +7,17 @@ const APP_ID = "boss-auto-apply-custom"; // @build-identity
   const RESUME_KEY = `${APP_ID}:resume`;
   const PANEL_ID = `${APP_ID}-panel`;
   const STYLE_ID = `${APP_ID}-style`;
-  const VERSION = "0.9.25";
+  const VERSION = "0.9.26";
   // 私人构建时替换此对象；公开源码和普通构建不包含个人简历。
   const DEFAULT_CANDIDATE = { intro: "", profile: "" }; // @personal-profile
   const DEFAULT_AI_SERVICE = { endpoint: "", model: "", httpOrigin: "" }; // @personal-service
   const PERSONAL_AI_WORKFLOWS = []; // @personal-ai-workflows
+  const PERSONAL_GREETING_FOOTER = ""; // @personal-greeting-footer
+  const PERSONAL_UNREAD_FOLLOWUP_TEXT = ""; // @personal-unread-followup
   const GREETING_LEDGER_KEY = `${APP_ID}:boss-greetings`;
+  const FOLLOWUP_DAILY_KEY = `${APP_ID}:boss-followup-daily`;
+  const BOSS_UNREAD_FOLLOWUP_DAILY_LIMIT = 10;
+  const BOSS_UNREAD_FOLLOWUP_MAX_CHECKS_PER_RUN = 12;
 
   const BOSS_COMPANY_SIZES = ["0-20人", "20-99人", "100-499人", "500-999人", "1000-9999人", "10000人以上"];
 
@@ -29,10 +34,16 @@ const APP_ID = "boss-auto-apply-custom"; // @build-identity
     delayMinSec: 4,
     delayMaxSec: 10,
     pageDelaySec: 3,
+    bossListRefreshEnabled: false,
+    bossListRefreshMinutes: 10,
+    bossListRefreshMax: 3,
     activeWithinDays: 14,
     includeDescriptionKeywords: [],
     excludeDescriptionKeywords: [],
+    excludeDescriptionSmartContext: true,
+    includeTitleKeywords: [],
     excludeTitleKeywords: [],
+    excludeTitleProtectSupport: true,
     bossCompanySizes: [],
     shixisengResume: "",
     shixisengReportTime: "",
@@ -47,6 +58,10 @@ const APP_ID = "boss-auto-apply-custom"; // @build-identity
     bossFixedGreetingConfirmed: false,
     bossFixedGreetingConfirmedText: "",
     bossGreetingPreviewOnly: false,
+    bossUnreadFollowUpEnabled: PERSONAL_BUILD,
+    bossUnreadFollowUpDays: 3,
+    bossUnreadFollowUpMaxPerRun: 5,
+    bossUnreadFollowUpText: PERSONAL_UNREAD_FOLLOWUP_TEXT,
     greetingWorkflowVersion: 2,
     candidateIntro: DEFAULT_CANDIDATE.intro,
     candidateExperience: DEFAULT_CANDIDATE.experience || "",
@@ -206,8 +221,11 @@ const APP_ID = "boss-auto-apply-custom"; // @build-identity
     submitted: 0,
     roundLimit: 0,
     skipped: 0,
+    skipReasons: {},
     failed: 0,
     previewed: 0,
+    followedUp: 0,
+    followUpChecked: 0,
     lastGreeting: null,
     greetingPreviewError: "",
     greetingPreviewProgress: "",
@@ -217,6 +235,9 @@ const APP_ID = "boss-auto-apply-custom"; // @build-identity
     current: "未开始",
     logs: [],
     processedKeys: new Set(),
+    bossSeenJobIds: new Set(),
+    bossListRefresh: null,
+    bossListReloading: false,
     recovering: false,
     pendingResume: null,
   };

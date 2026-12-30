@@ -69,7 +69,101 @@
     return textHasAny(text, keywords);
   }
 
-  function fuzzyText(job, detail) {
+  const SUPPORT_ROLE_TITLE_RE = /(?:助理|支持|运营|内勤|文员)/;
+  const PROTECTABLE_SALES_KEYWORD_RE =
+    /^(?:销售|销售岗|销售类|销售代表|客户销售|大客户销售|渠道销售|bd|商务bd|商务拓展|拓展)$/i;
+  const DESC_CLAUSE_SPLIT_RE = /[，,。！？；;!\?\n\r/／|｜+＋（）()【】\[\]：:]+/;
+  const DESC_STRONG_NEGATION_RE =
+    /(?:不做|不涉及|不需要|不要求|不含|不偏|无需|无须|不必|不用|不是|并非|绝非|没有)([^，,。！？；;!\?\n\r]{0,9})$/;
+  const DESC_SHORT_NEGATION_RE =
+    /(?:(?:^|[^除是莫])非|(?:^|[^有])无)([^，,。！？；;!\?\n\r]{0,2})$/;
+  const DESC_NEGATION_BREAK_RE =
+    /(?:但|但是|不过|然而|却|需|需要|要求|负责|承担|主要|独立|高|责|经验|比|限|论)/;
+  const DESC_COLLAB_PREFIX_RE =
+    /(?:配合|协助|对接|支持|服务|协同|辅助|支撑|赋能)([^，,。！？；;!\?\n\r]{0,4})$/;
+  const DESC_FOR_TEAM_PREFIX_RE = /(?:为|向|给)([^，,。！？；;!\?\n\r]{0,3})$/;
+  const DESC_SUPPORT_ACTION_AFTER_RE =
+    /^(?:团队|部门|同事|人员)?[^，,。！？；;!\?\n\r]{0,4}(?:提供)?(?:支持|服务|协助|配合|整理|跟进|对接|支撑|赋能|数据|合同|资料)/;
+
+  function isProtectableSalesKeyword(keyword) {
+    return PROTECTABLE_SALES_KEYWORD_RE.test(normalizeText(keyword));
+  }
+
+  function findEffectiveTitleExclusion(title, keywords, protectSupport = false) {
+    const normalizedTitle = normalizeText(title);
+    const lowerTitle = normalizedTitle.toLowerCase();
+    const isSupportRole = Boolean(protectSupport) && SUPPORT_ROLE_TITLE_RE.test(normalizedTitle);
+    for (const word of keywords) {
+      const needle = normalizeText(word).toLowerCase();
+      if (!needle || !lowerTitle.includes(needle)) continue;
+      if (isSupportRole && isProtectableSalesKeyword(word)) continue;
+      return word;
+    }
+    return "";
+  }
+
+  function isAsciiWordChar(ch) {
+    return Boolean(ch) && /[a-z0-9]/i.test(ch);
+  }
+
+  function isIgnoredDescriptionMatch(clause, index, needle, rawKeyword) {
+    const before = clause.slice(0, index).trim();
+    const after = clause.slice(index + needle.length).trim();
+
+    const strongNeg = DESC_STRONG_NEGATION_RE.exec(before);
+    if (strongNeg && !DESC_NEGATION_BREAK_RE.test(strongNeg[1])) return true;
+
+    const shortNeg = DESC_SHORT_NEGATION_RE.exec(before);
+    if (shortNeg && !DESC_NEGATION_BREAK_RE.test(shortNeg[1])) return true;
+
+    if (isProtectableSalesKeyword(rawKeyword)) {
+      if (new RegExp(`^${SUPPORT_ROLE_TITLE_RE.source}`).test(after)) return true;
+      const collab = DESC_COLLAB_PREFIX_RE.exec(before);
+      if (collab && !DESC_NEGATION_BREAK_RE.test(collab[1])) return true;
+      const forTeam = DESC_FOR_TEAM_PREFIX_RE.exec(before);
+      if (forTeam && !DESC_NEGATION_BREAK_RE.test(forTeam[1]) && DESC_SUPPORT_ACTION_AFTER_RE.test(after)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function findEffectiveDescriptionExclusion(text, keywords, smartContext = false) {
+    const rawText = String(text || "");
+    if (!smartContext) {
+      const normalized = normalizeText(rawText).toLowerCase();
+      return keywords.find((word) => {
+        const needle = normalizeText(word).toLowerCase();
+        return Boolean(needle) && normalized.includes(needle);
+      }) || "";
+    }
+
+    const clauses = rawText
+      .split(DESC_CLAUSE_SPLIT_RE)
+      .map((clause) => normalizeText(clause).toLowerCase())
+      .filter(Boolean);
+
+    for (const word of keywords) {
+      const needle = normalizeText(word).toLowerCase();
+      if (!needle) continue;
+      const asciiBoundary = /^[a-z0-9]+$/i.test(needle);
+      for (const clause of clauses) {
+        let pos = clause.indexOf(needle);
+        while (pos !== -1) {
+          const prevChar = pos > 0 ? clause[pos - 1] : "";
+          const nextChar = pos + needle.length < clause.length ? clause[pos + needle.length] : "";
+          const boundaryOk = !asciiBoundary || (!isAsciiWordChar(prevChar) && !isAsciiWordChar(nextChar));
+          if (boundaryOk && !isIgnoredDescriptionMatch(clause, pos, needle, word)) {
+            return word;
+          }
+          pos = clause.indexOf(needle, pos + 1);
+        }
+      }
+    }
+    return "";
+  }
+
+  function fuzzyTextParts(job, detail) {
     return [
       job.jobName,
       job.brandName,
@@ -87,8 +181,11 @@
       detail?.activeTimeDesc,
     ]
       .map(normalizeText)
-      .filter(Boolean)
-      .join(" ");
+      .filter(Boolean);
+  }
+
+  function fuzzyText(job, detail) {
+    return fuzzyTextParts(job, detail).join(" ");
   }
 
   function toHttps(url) {

@@ -1,6 +1,6 @@
 {
   "name": "boss-auto-apply-userscript",
-  "version": "0.9.25",
+  "version": "0.9.26",
   "private": true,
   "description": "Configurable greetings and assisted applications on BOSS, Liepin, Zhaopin, 51job and Shixiseng.",
   "scripts": {
@@ -22,7 +22,8 @@
     "test:preview": "node tests/preview-browser.mjs",
     "test:pacing": "node tests/pacing-browser.mjs",
     "test:target-length": "node tests/target-length-browser.mjs",
-    "test:personal-workflows": "node tests/personal-workflows-browser.mjs"
+    "test:personal-workflows": "node tests/personal-workflows-browser.mjs",
+    "test:list-refresh": "node tests/list-refresh-browser.mjs"
   },
   "license": "MIT",
   "dependencies": {

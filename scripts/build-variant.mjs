@@ -22,6 +22,18 @@ export function applyBuildVariant(header, config, profile = null) {
     'const DEFAULT_AI_SERVICE = { endpoint: "", model: "", httpOrigin: "" }; // @personal-service',
     `const DEFAULT_AI_SERVICE = ${JSON.stringify({ endpoint: service.endpoint || "", model: service.model || "", httpOrigin: service.httpOrigin || "" })}; // @personal-service`);
   const workflows = profile.aiWorkflows || [];
+  const footer = profile.greetingFooter ?? "";
+  if (typeof footer !== "string" || Array.from(footer).length > 120 || /[\u0000-\u001f\u007f\u200b-\u200f\ufffd]/.test(footer)) {
+    throw new Error("私人话术结尾须为不超过 120 字的单行文字");
+  }
+  config = replaceRequired(config, 'const PERSONAL_GREETING_FOOTER = ""; // @personal-greeting-footer',
+    `const PERSONAL_GREETING_FOOTER = ${JSON.stringify(footer.trim())}; // @personal-greeting-footer`);
+  const followUpText = profile.unreadFollowUpText ?? "";
+  if (typeof followUpText !== "string" || Array.from(followUpText).length > 500 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u200b-\u200f\ufffd]/.test(followUpText)) {
+    throw new Error("私人未读复联文案须为不超过 500 字的有效文字");
+  }
+  config = replaceRequired(config, 'const PERSONAL_UNREAD_FOLLOWUP_TEXT = ""; // @personal-unread-followup',
+    `const PERSONAL_UNREAD_FOLLOWUP_TEXT = ${JSON.stringify(followUpText.trim())}; // @personal-unread-followup`);
   if (!Array.isArray(workflows) || workflows.length > 10 || workflows.some(item =>
     !item || typeof item.text !== "string" || !item.text.trim() || item.text.length > 2000 ||
     !Array.isArray(item.matchTerms) || item.matchTerms.length > 30 ||

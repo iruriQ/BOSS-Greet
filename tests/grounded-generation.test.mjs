@@ -19,7 +19,7 @@ test('AI正常路径一次选经历并生成加一次事实核验，优化建议
  const generation=h.requests[0],input=JSON.parse(generation.messages[1].content);
  assert.equal(input.candidateFacts.length,5);assert.equal(input.requiredExperience,'五年以上工作经验');assert.equal(input.maxCharacters,h.run('config.bossGreetingMaxLength'));
  assert.match(generation.messages[0].content,/一次完成挑选真实经历和撰写/);assert.match(generation.messages[0].content,/不得把招聘要求当成本人已有能力/);assert.match(generation.messages[0].content,/减少套话/);
- assert.deepEqual(JSON.parse(h.requests[1].messages[1].content).candidateFacts.map(f=>f.id),['E3']);
+ assert.deepEqual(JSON.parse(h.requests[1].messages[1].content).candidateFacts.map(f=>f.id),['E1','E2','E3','E4','E5']);
 });
 test('生成时发现无来源数字立即本地纠正一次，合格后才交事实核验',async()=>{
  const h=setup([{...draft,text:draft.text.replace('12款','99款')},draft,pass]);const result=await h.run('prepareBossGreeting(job,detail,config)');

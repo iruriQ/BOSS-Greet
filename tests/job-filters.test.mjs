@@ -32,11 +32,45 @@ test('包含词是或的关系，包含优先；没有包含词时排除词才�
 test('岗位名称排除词独立保存，多词为或，命中时详情包含词不能放行',()=>{
   const h=setup();
   assert.deepEqual(Array.from(h.run('normalizeConfig({}).excludeTitleKeywords')),[]);
-  h.run(`saveConfig({...config,excludeTitleKeywords:['销售','实习','销售',''],includeDescriptionKeywords:['商务']},true);job.jobName='商务销售助理'`);
+  h.run(`saveConfig({...config,excludeTitleKeywords:['销售','实习','销售',''],includeDescriptionKeywords:['商务']},true);job.jobName='商务销售代表'`);
   assert.deepEqual(Array.from(h.run('loadConfig().excludeTitleKeywords')),['销售','实习']);
   assert.match(h.run('applyFilters(job,detail,adapter).reason'),/岗位名称.*「销售」/);
-  h.run(`job.jobName='商务实习生'`);assert.match(h.run('applyFilters(job,detail,adapter).reason'),/「实习」/);
+  h.run(`job.jobName='商务销售助理';config.excludeTitleProtectSupport=false`);
+  assert.match(h.run('applyFilters(job,detail,adapter).reason'),/岗位名称.*「销售」/);
+  h.run(`job.jobName='商务实习生';config.excludeTitleProtectSupport=true`);assert.match(h.run('applyFilters(job,detail,adapter).reason'),/「实习」/);
   h.run(`config.excludeTitleKeywords=[]`);assert.equal(h.run('applyFilters(job,detail,adapter).ok'),true);
+});
+test('岗位名称必须包含词独立保存，支持任一命中，留空沿用旧设置',()=>{
+  const h=setup();
+  assert.deepEqual(Array.from(h.run('normalizeConfig({}).includeTitleKeywords')),[]);
+  h.run(`saveConfig({...config,includeTitleKeywords:['项目助理','商务','商务',''],excludeTitleKeywords:['销售']},true)`);
+  assert.deepEqual(Array.from(h.run('loadConfig().includeTitleKeywords')),['项目助理','商务']);
+  assert.equal(h.run('applyFilters(job,detail,adapter).ok'),true);
+  h.run(`job.jobName='项目助理'`);assert.equal(h.run('applyFilters(job,detail,adapter).ok'),true);
+  h.run(`job.jobName='行政助理'`);assert.match(h.run('applyFilters(job,detail,adapter).reason'),/岗位名称不包含/);
+  h.run(`config.includeTitleKeywords=[]`);assert.equal(h.run('applyFilters(job,detail,adapter).ok'),true);
+  h.run(`config.includeTitleKeywords=['商务'];job.jobName='商务销售'`);
+  assert.match(h.run('applyFilters(job,detail,adapter).reason'),/排除关键词「销售」/);
+});
+test('名称必须包含只检查标题，不被公司详情标签或详情包含词放行，符号按字面匹配',()=>{
+  const h=setup();h.run(`config.includeTitleKeywords=['HR','C++'];job.jobName='hr招聘助理'`);
+  assert.equal(h.run('applyFilters(job,detail,adapter).ok'),true);
+  h.run(`job.jobName='C++工程师'`);assert.equal(h.run('applyFilters(job,detail,adapter).ok'),true);
+  h.run(`job.jobName='C语言开发';job.brandName='HR公司';job.jobLabels=['C++'];job.filterText='HR';detail.postDescription='HR与C++合同支持';config.includeDescriptionKeywords=['合同']`);
+  assert.match(h.run('applyFilters(job,detail,adapter).reason'),/岗位名称不包含/);
+  h.run(`job.jobName=''`);assert.match(h.run('applyFilters(job,detail,adapter).reason'),/无法读取岗位名称/);
+});
+test('三种打招呼模式先检查名称包含条件，不符时不读详情、不生成或投递、不占名额',async()=>{
+  for(const mode of ['fixed','ai','platform']){
+    const h=setup();let reads=0,applies=0;
+    h.context.adapter.fetchDetail=async()=>{reads++;throw Error('不应读取详情')};
+    h.context.applyWithAutoRecovery=async()=>{applies++;throw Error('不应投递')};
+    h.context.mode=mode;
+    h.run(`config.bossGreetingMode=mode==='fixed'?'fixed':'ai';config.bossPersonalizedGreeting=mode!=='platform';config.includeTitleKeywords=['项目'];config.includeDescriptionKeywords=['商务'];state.running=true`);
+    await h.run('handleOneJob(job,adapter,null)');
+    assert.equal(reads,0);assert.equal(applies,0);assert.equal(h.calls.length,0);
+    assert.deepEqual(Array.from(h.run('[state.scanned,state.skipped,state.matched,state.submitted,state.applied]')),[1,1,0,0,0]);
+  }
 });
 test('名称排除只读取标题，不因详情、公司名、标签含排除词而误判',()=>{
   const h=setup();h.run(`config.excludeTitleKeywords=['销售'];job.jobName='商务助理';job.brandName='销售示例公司';job.jobLabels=['销售'];job.filterText='销售';detail.postDescription='销售部门商务支持'`);
@@ -129,4 +163,136 @@ test('按已确认发布时间新到旧排序，同日稳定，不使用刷新�
   ];
   assert.deepEqual(Array.from(h.run('orderBossJobsByPublication(jobs).map(job=>job.id)')), ['new','same','old','unknown','future']);
   assert.equal(h.run('getBossPublishedAt({publishTime:1735689600})'), Date.parse('2025-01-01T00:00:00Z'));
+});
+test('卡片上已可判定的已沟通、猎头、今日已投、明确不在线、规模不符和已处理招聘者均在读取详情前跳过', async () => {
+  const cases = [
+    { name: 'contact', patch: { contact: true }, cfg: '' },
+    { name: 'headhunter', patch: { isHeadhunter: true }, cfg: 'config.skipHeadhunter=true' },
+    { name: 'offline', patch: { bossOnline: false, recruiterOnline: false }, cfg: 'config.onlyOnlineBoss=true' },
+    { name: 'scale', patch: { brandScaleName: '20-99人' }, cfg: "config.bossCompanySizes=['100-499人']" },
+    { name: 'distance', patch: { raw: { gps: { longitude: 121.9, latitude: 31.2 } } }, cfg: "config.bossDistanceEnabled=true;config.bossMaxDistanceKm=5;config.bossHomeLocation={longitude:121.4,latitude:31.2,coordinateSystem:'gcj02',name:'起点'}" },
+  ];
+  for (const item of cases) {
+    const h = setup();
+    let reads = 0;
+    h.context.adapter.fetchDetail = async () => { reads++; throw Error('不应读取详情'); };
+    h.context.job = { ...h.context.job, ...item.patch };
+    h.run(`${item.cfg};state.running=true`);
+    await h.run('handleOneJob(job,adapter,null)');
+    assert.equal(reads, 0, item.name);
+    assert.equal(h.run('state.skipped'), 1, item.name);
+  }
+  const hHistory = setup(); let histReads = 0;
+  hHistory.context.adapter.fetchDetail = async () => { histReads++; throw Error('不应读取详情'); };
+  hHistory.run('recordApplied(job);state.running=true');
+  await hHistory.run('handleOneJob(job,adapter,null)');
+  assert.equal(histReads, 0);
+  // 卡片未标明规模或在线状态时，仍需拉取详情确认，不误杀
+  const hUnknown = setup(); let unknownReads = 0;
+  hUnknown.context.job = { ...fixtureJob, brandScaleName: '', recruiterOnline: false };
+  hUnknown.context.adapter.fetchDetail = async () => { unknownReads++; return { postDescription: '商务支持', brandComInfo: { scaleName: '100-499人' }, bossInfo: { bossOnline: true, activeTimeDesc: '今日活跃' } }; };
+  hUnknown.context.applyWithAutoRecovery = async () => ({ ok: true });
+  hUnknown.run("config.bossCompanySizes=['100-499人'];config.onlyOnlineBoss=true;state.running=true");
+  await hUnknown.run('handleOneJob(job,adapter,null)');
+  assert.equal(unknownReads, 1);
+  assert.equal(hUnknown.run('state.applied'), 1);
+});
+test('名称防误杀保护默认开启：放行销售助理/支持/运营及BD支持，仍拦截纯销售、BD、经理、英语、实习、电销，关闭后恢复严格拦截', () => {
+  const h = setup();
+  assert.equal(h.run('normalizeConfig({}).excludeTitleProtectSupport'), true);
+  assert.equal(h.run('normalizeConfig({excludeTitleProtectSupport:false}).excludeTitleProtectSupport'), false);
+  h.run(`config.excludeTitleKeywords=['销售','BD','拓展','经理','实习','英语','电销']`);
+  for (const allowed of ['销售助理', '销售支持', '销售运营专员', '销售内勤', '销售文员', 'BD助理', 'BD支持专员', '商务拓展助理']) {
+    h.context.job.jobName = allowed;
+    assert.equal(h.run('applyFilters(job,detail,adapter).ok'), true, `should protect ${allowed}`);
+  }
+  for (const [blocked, kw] of [
+    ['大客户销售', '销售'],
+    ['销售代表', '销售'],
+    ['高级BD', 'BD'],
+    ['渠道拓展专员', '拓展'],
+    ['销售支持经理', '经理'],
+    ['销售运营实习生', '实习'],
+    ['销售助理（英语）', '英语'],
+    ['电话销售助理', '销售'],
+    ['电销助理', '电销'],
+  ]) {
+    if (blocked === '电话销售助理') {
+      h.run(`config.excludeTitleKeywords=['销售','电话销售','BD','拓展','经理','实习','英语','电销']`);
+      h.context.job.jobName = blocked;
+      assert.match(h.run('applyFilters(job,detail,adapter).reason'), /「电话销售」/, `should block ${blocked}`);
+      h.run(`config.excludeTitleKeywords=['销售','BD','拓展','经理','实习','英语','电销']`);
+      continue;
+    }
+    h.context.job.jobName = blocked;
+    assert.match(h.run('applyFilters(job,detail,adapter).reason'), new RegExp(`「${kw}」`), `should block ${blocked}`);
+  }
+  // 显式排除“销售助理”时仍必须拦截
+  h.run(`config.excludeTitleKeywords=['销售助理'];job.jobName='销售助理'`);
+  assert.match(h.run('applyFilters(job,detail,adapter).reason'), /「销售助理」/);
+  // 关闭保护开关后恢复严格字面拦截
+  h.run(`config.excludeTitleKeywords=['销售'];config.excludeTitleProtectSupport=false;job.jobName='销售支持'`);
+  assert.match(h.run('applyFilters(job,detail,adapter).reason'), /「销售」/);
+});
+test('详情智能语境防误杀：忽略否定与协作表述及英文词中误匹配，正面要求与无责底薪+高提成仍拦截，关闭后恢复严格字面匹配', () => {
+  const h = setup();
+  assert.equal(h.run('normalizeConfig({}).excludeDescriptionSmartContext'), true);
+  assert.equal(h.run('normalizeConfig({excludeDescriptionSmartContext:false}).excludeDescriptionSmartContext'), false);
+  h.run(`config.excludeDescriptionKeywords=['电销','电话销售','bd','销售','口语','提成','洽谈','宴请']`);
+  h.context.job.jobName = '销售支持专员';
+  for (const allowedJd of [
+    '岗位职责：纯商务支持，非电销，无销售指标，无需英语口语，无提成纯底薪。',
+    '负责合同归档与数据分析，配合BD团队及协助销售部门推进项目，不涉及外出洽谈或客户宴请。',
+    '招聘BD支持专员，为BD团队提供数据与资料支持，不要求口语能力，不含电话销售。',
+    '协助数据运营，熟悉Lambda函数和Subdomain基础概念，不需要做电销。',
+  ]) {
+    h.context.detail = { postDescription: allowedJd, activeTimeDesc: '今天活跃' };
+    assert.equal(h.run('applyFilters(job,detail,adapter).ok'), true, `should allow: ${allowedJd}`);
+  }
+  for (const [blockedJd, kw] of [
+    ['岗位职责：负责电话销售与客户开发。', '电话销售'],
+    ['无责底薪+高提成，上不封顶。', '提成'],
+    ['无责底薪加高提成，多劳多得。', '提成'],
+    ['不需要出差，但需要英语口语流利对接海外客户。', '口语'],
+    ['非电销岗，主要负责独立客户洽谈与签约。', '洽谈'],
+    ['配合BD团队整理资料；后期需独立负责BD客户开拓。', 'bd'],
+    ['负责客户关系维护，协助领导参加商务宴请。', '宴请'],
+    ['无经验可教电话销售，包教包会。', '电话销售'],
+  ]) {
+    h.context.detail = { postDescription: blockedJd, activeTimeDesc: '今天活跃' };
+    const result = h.run('applyFilters(job,detail,adapter)');
+    assert.equal(result.ok, false, `should block: ${blockedJd}`);
+    assert.match(result.reason, new RegExp(`「${kw}」`, 'i'), `should report ${kw} for: ${blockedJd}`);
+  }
+  // 关闭智能语境后恢复严格字面拦截
+  h.run(`config.excludeDescriptionSmartContext=false`);
+  h.context.detail = { postDescription: '纯商务支持，非电销，配合BD团队完成数据整理。', activeTimeDesc: '今天活跃' };
+  assert.equal(h.run('applyFilters(job,detail,adapter).ok'), false);
+});
+test('跳过原因按类别累计统计并随断点快照保存与恢复', async () => {
+  const h = setup();
+  h.run(`config.excludeTitleKeywords=['经理'];config.excludeDescriptionKeywords=['电销'];config.bossCompanySizes=['100-499人'];state.running=true;resetRunCounters()`);
+  h.context.adapter.fetchDetail = async job => job.detail || { postDescription: '商务支持', activeTimeDesc: '今天活跃' };
+  const sampleJobs = [
+    { ...fixtureJob, encryptJobId: 'j1', contact: true, brandScaleName: '100-499人' },
+    { ...fixtureJob, encryptJobId: 'j2', jobName: '销售经理', brandScaleName: '100-499人' },
+    { ...fixtureJob, encryptJobId: 'j3', jobName: '商务专员', brandScaleName: '100-499人', detail: { postDescription: '纯电销岗位', activeTimeDesc: '今天活跃' } },
+    { ...fixtureJob, encryptJobId: 'j4', jobName: '商务专员', isHeadhunter: true, brandScaleName: '100-499人' },
+    { ...fixtureJob, encryptJobId: 'j5', jobName: '商务专员', brandScaleName: '20-99人' },
+  ];
+  for (const item of sampleJobs) {
+    h.context.job = item;
+    await h.run('handleOneJob(job,adapter,null)');
+  }
+  const reasons = Object.fromEntries(Object.entries(h.run('state.skipReasons')));
+  assert.deepEqual(reasons, {
+    '已投过/老HR': 1,
+    '标题排除': 1,
+    '详情排除': 1,
+    '猎头': 1,
+    '规模/在线/活跃': 1,
+  });
+  assert.equal(h.run('state.skipped'), 5);
+  const snap = h.run('function getPlatformId(){return "boss"}; createRunSnapshot()');
+  assert.deepEqual(Object.fromEntries(Object.entries(snap.skipReasons)), reasons);
 });

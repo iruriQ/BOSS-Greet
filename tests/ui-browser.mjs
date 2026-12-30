@@ -8,7 +8,7 @@ import puppeteer from "puppeteer-core";
 // Real bundled React UI, isolated fake recruiting pages, every request intercepted.
 const browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", headless: true });
 const source = (await readFile(new URL("../boss-auto-apply.user.js", import.meta.url), "utf8"))
-  .replace('"use strict";', '"use strict";window.__uiEngine={state:()=>state,config:()=>config,render:()=>renderPanel(),log:(text)=>log("info",text)};');
+  .replace('"use strict";', '"use strict";window.__uiEngine={state:()=>state,config:()=>config,render:()=>renderPanel(),log:(text)=>log("info",text),history:()=>loadHistory(),historyKey:()=>getHistoryKey(),record:job=>recordApplied(job),reset:()=>resetRunCounters()};');
 const greeting = "您好！我对贵公司的招聘岗位很感兴趣，希望进一步了解工作内容与任职要求，期待与您沟通。";
 const fixture = { bossGreetingMode: "fixed", bossFixedGreeting: greeting, bossFixedGreetingConfirmed: false,
   bossGreetingPreviewOnly: true, bossFixedGreetingSource: 'boss', shixisengResume: "attach", shixisengDays: "3天" };
@@ -95,6 +95,39 @@ try {
   const before = await page.$eval("#host-control", e => { const s = getComputedStyle(e); return [s.display, s.color, s.padding, s.borderRadius]; });
   await page.addScriptTag({ content: source });
   await page.waitForSelector('[data-card="greeting"]');
+  // The daily number comes from saved contact history, independently of the round.
+  await page.evaluate(() => {
+    const engine=window.__uiEngine;
+    window.GM_setValue(engine.historyKey(),{date:engine.history().date,dailyCount:7,appliedKeys:Array.from({length:7},(_,i)=>`prior-${i}`)});
+    engine.reset();engine.render();
+  });
+  assert.equal(await page.$eval('[data-daily-count]', e => e.textContent), '7');
+  assert.equal(await page.evaluate(() => window.__uiEngine.state().applied), 0);
+  await page.evaluate(() => {
+    const engine=window.__uiEngine,job={encryptJobId:'daily-test',securityId:'daily-test',lid:'daily-test',jobName:'虚构岗位',brandName:'虚构公司'};
+    engine.record(job);engine.record(job);engine.reset();engine.render();
+  });
+  assert.equal(await page.$eval('[data-daily-count]', e => e.textContent), '8', 'new contact counts once and survives a new round');
+  assert.match(await page.$eval('.nova-daily-total', e => e.title), /不含手动投递或其他设备/);
+  await page.evaluate(() => {window.__uiValues.delete(window.__uiEngine.historyKey());window.__uiEngine.render();});
+  assert.equal(await page.$eval('[data-daily-count]', e => e.textContent), '0');
+  assert.equal(await page.$eval('[name="excludeTitleProtectSupport"]', e => e.checked), true);
+  assert.equal(await page.$eval('[name="excludeDescriptionSmartContext"]', e => e.checked), true);
+  assert.equal(await page.$eval('[name="bossUnreadFollowUpEnabled"]', e => e.checked), false);
+  assert.equal(await page.$eval('[name="bossUnreadFollowUpDays"]', e => e.value), '3');
+  assert.equal(await page.$eval('[name="bossUnreadFollowUpMaxPerRun"]', e => e.value), '5');
+  await page.evaluate(() => {
+    const s = window.__uiEngine.state();
+    s.skipped = 6;
+    s.skipReasons = { '已投过/老HR': 4, '标题排除': 2 };
+    window.__uiEngine.render();
+  });
+  assert.match(await page.$eval('.nova-skip-breakdown', e => e.textContent), /已投过\/老HR 4.*标题排除 2/);
+  await page.evaluate(() => {
+    window.__uiEngine.reset();
+    window.__uiEngine.render();
+  });
+  assert.equal(await page.$('.nova-skip-breakdown'), null);
   assert.deepEqual(await page.$eval("#host-control", e => { const s = getComputedStyle(e); return [s.display, s.color, s.padding, s.borderRadius]; }), before, "UI styles must not change the recruiting website");
   assert.equal(await page.$eval('[data-action="start"]', e => getComputedStyle(e).backgroundColor), "rgb(51, 135, 51)");
   assert.equal(await page.$eval('.aj-title span', e => getComputedStyle(e).borderTopWidth), "0px");
@@ -189,7 +222,7 @@ try {
   await page.waitForFunction(() => !document.querySelector(".nova-panel-group"));
   // Wait for the responsive button size to settle before measuring the fixed
   // chrome; base-ui's transition can still be finishing after the React swap.
-  await page.waitForFunction(() => Math.abs(document.querySelector('.nova-nav').getBoundingClientRect().height - 67) < .1);
+  await page.waitForFunction(() => Math.abs(document.querySelector('.nova-nav').getBoundingClientRect().height - 49) < .1);
   await page.waitForFunction(() => { const e = document.querySelector('[data-boss-nova]'); return e.scrollWidth <= e.clientWidth + 1; });
   assert.equal(await page.$eval('[data-boss-nova]', e => e.scrollWidth <= e.clientWidth + 1), true);
   await verifyNavigation(page);

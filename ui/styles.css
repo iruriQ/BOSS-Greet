@@ -355,6 +355,10 @@
 [data-boss-nova] .nova-app .nova-overview .nova-metric { display: flex; align-items: baseline; justify-content: space-between; gap: 3px; padding: 0 7px; }
 [data-boss-nova] .nova-app .nova-overview .nova-metric-label { font-size: 10px; }
 [data-boss-nova] .nova-app .nova-overview .nova-metric b { font-size: 17px; margin-top: 0; }
+[data-boss-nova] .nova-daily-total { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding-top: 5px; font-size: 11px; line-height: 1.5; color: var(--nova-muted); }
+[data-boss-nova] .nova-daily-total > span:first-child { color: #263a1b; white-space: nowrap; }
+[data-boss-nova] .nova-daily-total b { margin-inline: 3px; color: #357714; font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
+[data-boss-nova] .nova-daily-limit { font-size: 10px; white-space: nowrap; }
 [data-boss-nova] .nova-app .nova-overview .nova-current { margin-top: 5px; gap: 2px; font-size: 11px; line-height: 1.4; }
 [data-boss-nova] .nova-app .nova-current-message { -webkit-line-clamp: 1; }
 [data-boss-nova] .nova-app .nova-overview .nova-current-detail { line-height: 1.4; }
@@ -423,6 +427,13 @@
 [data-boss-nova] .nova-app .nova-check input { width: 15px; height: 15px; margin-top: 2px; }
 [data-boss-nova] .nova-app .nova-preview-mode { padding: 9px 10px; border-radius: 8px; background: #f6f8f2; border: 1px solid #e5eadf; }
 [data-boss-nova] .nova-app .nova-preview-mode > .nova-help { margin: 4px 0 0 23px; }
+[data-boss-nova] .nova-app .nova-filter-guard { padding: 8px 10px; border-radius: 8px; background: #f6f8f2; border: 1px solid #e5eadf; }
+[data-boss-nova] .nova-app .nova-filter-guard > .nova-help { margin: 4px 0 0 23px; }
+[data-boss-nova] .nova-skip-breakdown { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; padding: 5px 8px; border-radius: 8px; background: #fff; border: 1px solid #e3ead8; }
+[data-boss-nova] .nova-skip-title { font-size: 10px; color: var(--nova-muted); white-space: nowrap; line-height: 1.8; flex: none; }
+[data-boss-nova] .nova-skip-tags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+[data-boss-nova] .nova-skip-tag { display: inline-flex; align-items: baseline; gap: 3px; padding: 1px 6px; border-radius: 999px; background: #f2f6eb; border: 1px solid #dce6cf; font-size: 10px; line-height: 1.5; color: #3d4f32; white-space: nowrap; }
+[data-boss-nova] .nova-skip-tag b { font-weight: 650; color: #243819; font-variant-numeric: tabular-nums; }
 [data-boss-nova] .nova-app .nova-disclosure { border-radius: 8px; }
 [data-boss-nova] .nova-app .nova-disclosure summary { font-size: 12px; padding: 7px 10px; }
 [data-boss-nova] .nova-app .nova-disclosure summary > svg:first-child { width: 14px; height: 14px; }

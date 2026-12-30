@@ -14,7 +14,7 @@ catch(error) { if(error.code!=='ENOENT') throw error; }
 const privateNeedles=[];
 if(privateProfile) {
   for(const text of [privateProfile.intro,...String(privateProfile.profile||'').split(/\r?\n/),
-    ...(privateProfile.aiWorkflows || []).map(item => item.text),privateProfile.service?.endpoint]) {
+    ...(privateProfile.aiWorkflows || []).map(item => item.text),privateProfile.greetingFooter,privateProfile.unreadFollowUpText,privateProfile.service?.endpoint]) {
     if(typeof text==='string' && text.trim().length>=12) privateNeedles.push(text.trim());
   }
   if(privateProfile.service?.endpoint) privateNeedles.push(new URL(privateProfile.service.endpoint).hostname);

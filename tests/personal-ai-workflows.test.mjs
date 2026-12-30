@@ -44,6 +44,10 @@ test('生成和事实核验只接收本岗位AI事实，普通路径仍两次调
  assert.match(h.requests[0].messages[0].content,/不把流程设计或模拟验证写成生产系统/);
  const review=JSON.parse(h.requests[1].messages[1].content);
  assert.equal(review.candidateFacts.find(f=>f.id==='W3').text,workflows[2].text);
+ assert.deepEqual(review.candidateFacts,input.candidateFacts);
+ assert.deepEqual(review.evidenceIds,draft.evidenceIds);
+ assert.ok(!review.candidateFacts.some(f=>f.id==='W1'||f.id==='E4'));
+ assert.ok(!JSON.stringify(review).includes('17小时'));
  assert.equal(h.run('config.candidateProfile'),before);assert.equal(h.calls.length,0);
  assert.ok(result.text.length>=200&&result.text.length<=300);
 });

@@ -265,9 +265,31 @@
   async function prepareBossLatestOrder() {
     if (typeof document.querySelectorAll !== "function") return false;
     // Use the platform's own "latest publication" sort when exposed, retaining
-    // the existing intent/search filters. Do not invent API sorting parameters.
+    // the existing intent/search filters. Never click an intent/navigation tab
+    // that switches away from the user's selected expectation (e.g. 商务专员).
+    const activeIntent = typeof getBossActiveIntentControl === "function" ? getBossActiveIntentControl() : null;
+    const activeIntentLabel = activeIntent ? normalizeText(activeIntent.textContent) : "";
+    const intentSet = new Set(typeof getBossIntentControls === "function" ? getBossIntentControls() : []);
+    const onRecommendPage = /\/web\/geek\/job-recommend/.test(location.pathname || "");
+    const labelPattern = (activeIntentLabel || onRecommendPage)
+      ? /^(最新发布|按发布时间排序)$/
+      : /^(最新发布|最新职位|按发布时间排序)$/;
     const controls = [...document.querySelectorAll('button, a, [role="option"], [role="tab"]')]
-      .filter(node => !cachedPanel?.contains(node) && isElementVisible(node) && /^(最新发布|最新职位|按发布时间排序)$/.test(normalizeText(node.textContent)));
+      .filter(node => {
+        if (cachedPanel?.contains(node) || !isElementVisible(node)) return false;
+        if (intentSet.has(node)) return false;
+        if (activeIntent?.parentElement && activeIntent.parentElement.contains(node)) return false;
+        if (node.tagName === "A") {
+          const href = node.getAttribute?.("href") || "";
+          if (href && !href.startsWith("#") && !/^javascript:/i.test(href)) {
+            try {
+              const targetUrl = new URL(href, location.href);
+              if (targetUrl.pathname !== location.pathname) return false;
+            } catch (_) { return false; }
+          }
+        }
+        return labelPattern.test(normalizeText(node.textContent));
+      });
     if (controls.length === 1) {
       const control = controls[0];
       const isSelected = node => node && (node.getAttribute('aria-selected') === 'true' || node.getAttribute('aria-pressed') === 'true' || /(^|\s)(active|selected|is-active)(\s|$)/.test(node.className));
@@ -278,8 +300,17 @@
         for (let i = 0; i < 20 && !state.stopping; i++) {
           await sleep(250);
           const updated = [...document.querySelectorAll('button, a, [role="option"], [role="tab"]')]
-            .find(node => !cachedPanel?.contains(node) && /^(最新发布|最新职位|按发布时间排序)$/.test(normalizeText(node.textContent)) && isSelected(node));
+            .find(node => !cachedPanel?.contains(node) && labelPattern.test(normalizeText(node.textContent)) && isSelected(node));
           if (updated) { confirmed = true; break; }
+        }
+        if (activeIntentLabel && typeof getBossActiveIntentLabel === "function") {
+          const afterIntent = getBossActiveIntentLabel();
+          if (afterIntent && afterIntent !== activeIntentLabel) {
+            const restore = getBossIntentControls().find(node => normalizeText(node.textContent) === activeIntentLabel);
+            restore?.click?.();
+            log('warn', `检测到排序切换影响了原意向「${activeIntentLabel}」，已恢复原意向列表`);
+            return false;
+          }
         }
         if (!confirmed) { log('warn', '未能确认平台最新发布排序已生效，将按可确认的时间处理已加载岗位'); return false; }
       }
@@ -358,14 +389,19 @@
       lid: job.lid,
     });
 
-    const response = await fetch(
-      `/wapi/zpgeek/friend/add.json?${params.toString()}`,
-      {
-        method: "POST",
-        credentials: "include",
-        headers: buildBossHeaders(),
-      },
-    );
+    let response;
+    try {
+      response = await fetch(
+        `/wapi/zpgeek/friend/add.json?${params.toString()}`,
+        {
+          method: "POST",
+          credentials: "include",
+          headers: buildBossHeaders(),
+        },
+      );
+    } finally {
+      if (typeof markBossContactFinished === "function") markBossContactFinished();
+    }
     const data = await parseResponse(response);
     assertBossPlatformReady();
     if ([31, 32, 35, 36, 37, 5002, 5003, 5004].includes(Number(data?.code)) || isLoginOrVerifyText(extractBossMessage(data))) {

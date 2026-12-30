@@ -73,7 +73,11 @@
       status,
       current: state.bossPacingMessage || state.current,
       counters: { scanned: state.scanned, matched: state.matched, applied: state.applied,
-        skipped: state.skipped, failed: state.failed, previewed: state.previewed },
+        skipped: state.skipped, failed: state.failed, previewed: state.previewed,
+        followedUp: state.followedUp || 0 },
+      skipReasons: state.skipReasons && typeof state.skipReasons === "object" ? { ...state.skipReasons } : {},
+      followUpDailyCount: typeof loadBossFollowUpDaily === "function" ? loadBossFollowUpDaily().count : 0,
+      followUpDailyLimit: BOSS_UNREAD_FOLLOWUP_DAILY_LIMIT,
       dailyCount: history.dailyCount,
       dailyLimit: getDailyLimit(adapter),
       remainingQuota: state.platformRemainingQuota,
@@ -156,7 +160,7 @@
       state.resumeImport.draftText = event.target.value;
       return;
     }
-    if (["excludeTitleKeywords", "includeDescriptionKeywords", "excludeDescriptionKeywords", "bossCompanySizes", "onlyOnlineBoss", "bossDistanceEnabled", "bossMaxDistanceKm"].includes(event.target.name)) {
+    if (["includeTitleKeywords", "excludeTitleKeywords", "excludeTitleProtectSupport", "includeDescriptionKeywords", "excludeDescriptionKeywords", "excludeDescriptionSmartContext", "bossCompanySizes", "onlyOnlineBoss", "bossDistanceEnabled", "bossMaxDistanceKm"].includes(event.target.name)) {
       state.lastGreeting = null; state.greetingPreviewError = ""; state.greetingPreviewProgress = "";
     }
     const previousMode = config.bossGreetingMode;

@@ -13,12 +13,16 @@ const model: PanelModel = {
   resumeImport: { busy: false, draftText: "", source: "", message: "", revision: 0 },
   versionUpdate: { checking: false, kind: "", releases: [], status: "演示不会连接 GitHub", message: "",
     currentVersion: releases.latest, personalBuild: false, open: false },
-  counters: { scanned: 128, matched: 42, applied: 24, skipped: 18, failed: 0, previewed: 1 },
-  dailyCount: 24, dailyLimit: 150, remainingQuota: null, hasKey: false,
+  counters: { scanned: 128, matched: 42, applied: 24, skipped: 18, failed: 0, previewed: 1, followedUp: 0 },
+  skipReasons: { "已投过/老HR": 9, "标题排除": 5, "详情排除": 2, "超距": 2 },
+  followUpDailyCount: 0, followUpDailyLimit: 10,
+  dailyCount: 37, dailyLimit: 150, remainingQuota: null, hasKey: false,
   config: { bossPersonalizedGreeting: true, bossGreetingMode: "fixed", bossGreetingPreviewOnly: true,
+    bossUnreadFollowUpEnabled: false, bossUnreadFollowUpDays: 3, bossUnreadFollowUpMaxPerRun: 5, bossUnreadFollowUpText: "",
     maxApplyCount: 20, bossFixedGreeting: greeting, bossFixedGreetingConfirmed: false, onlyOnlineBoss: true,
     bossMaxDistanceKm: 10, bossDistanceEnabled: false, bossHomeLocation: null,
-    excludeTitleKeywords: [], includeDescriptionKeywords: ["商务支持", "项目协调"], excludeDescriptionKeywords: ["电话销售"], bossCompanySizes: ["100-499人", "500-999人"], debug: false,
+    includeTitleKeywords: [], excludeTitleKeywords: [], excludeTitleProtectSupport: true, bossListRefreshEnabled: false, bossListRefreshMinutes: 10, bossListRefreshMax: 3,
+    includeDescriptionKeywords: ["商务支持", "项目协调"], excludeDescriptionKeywords: ["电话销售"], excludeDescriptionSmartContext: true, bossCompanySizes: ["100-499人", "500-999人"], debug: false,
     greetingOpening: "", candidateIntro: "", candidateExperience: "", candidateProfile: "",
     candidateResumeSource: "text", candidateResumeText: "", candidateBossResumeText: "", candidateProfileBackup: "", candidateProfileSource: "manual",
     bossGreetingMaxLength: 300, bossGreetingUseAI: true, bossGreetingIncludeAI: false,
@@ -71,7 +75,7 @@ function saveFields(event: Event) {
     const checkbox = element.querySelector<HTMLInputElement>('[name="bossFixedGreetingConfirmed"]');
     if (checkbox) checkbox.checked = false;
   }
-  if (["bossPersonalizedGreeting", "bossGreetingMode", "excludeTitleKeywords", "includeDescriptionKeywords", "excludeDescriptionKeywords", "bossCompanySizes", "bossDistanceEnabled", "bossMaxDistanceKm", "onlyOnlineBoss"].includes(input.name)) {
+  if (["bossPersonalizedGreeting", "bossGreetingMode", "includeTitleKeywords", "excludeTitleKeywords", "excludeTitleProtectSupport", "includeDescriptionKeywords", "excludeDescriptionKeywords", "excludeDescriptionSmartContext", "bossCompanySizes", "bossDistanceEnabled", "bossMaxDistanceKm", "onlyOnlineBoss"].includes(input.name)) {
     model.preview = null; model.previewProgress = ""; model.previewError = "";
   }
   render();
@@ -148,7 +152,8 @@ element.addEventListener("click", event => {
     const limit = Number(limitField.value);
     model.config.maxApplyCount = limit;
     model.roundLimit = limit; model.roundUsed = 0;
-    model.counters = { scanned: 0, matched: 0, applied: 0, skipped: 0, failed: 0, previewed: 0 };
+    model.counters = { scanned: 0, matched: 0, applied: 0, skipped: 0, failed: 0, previewed: 0, followedUp: 0 };
+    model.skipReasons = {};
     model.running = true; model.canStop = true; model.status = "演示运行中";
     const previewOnly = model.config.bossPersonalizedGreeting && model.config.bossGreetingPreviewOnly;
     log(`开始播放 ${limit} 个岗位的界面演示，不连接任何招聘或 AI 服务`);
@@ -172,6 +177,7 @@ element.addEventListener("click", event => {
     };
     const include = items(model.config.includeDescriptionKeywords), exclude = items(model.config.excludeDescriptionKeywords);
     const excludedTitles = items(model.config.excludeTitleKeywords).map(word => word.toLowerCase());
+    const requiredTitles = items(model.config.includeTitleKeywords).map(word => word.toLowerCase());
     const sizes = items(model.config.bossCompanySizes);
     const jobs = [
       { title: "客户顾问 · 虚构示例", jd: "电话销售 客户服务", size: "20-99人", distance: 30.57 },
@@ -183,6 +189,7 @@ element.addEventListener("click", event => {
       checked++;
       const text = `${job.title} ${job.jd}`.toLowerCase();
       return !excludedTitles.some(word => job.title.toLowerCase().includes(word)) &&
+        (!requiredTitles.length || requiredTitles.some(word => job.title.toLowerCase().includes(word))) &&
         (!sizes.length || sizes.includes(job.size)) &&
         (!model.config.bossDistanceEnabled || job.distance <= Number(model.config.bossMaxDistanceKm)) &&
         (include.length ? include.some(word => text.includes(word.toLowerCase())) : !exclude.some(word => text.includes(word.toLowerCase())));

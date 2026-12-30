@@ -30,7 +30,10 @@ export interface PanelModel {
   canStop: boolean;
   status: string;
   current: string;
-  counters: { scanned: number; matched: number; applied: number; skipped: number; failed: number; previewed: number };
+  counters: { scanned: number; matched: number; applied: number; skipped: number; failed: number; previewed: number; followedUp?: number };
+  skipReasons?: Record<string, number>;
+  followUpDailyCount?: number;
+  followUpDailyLimit?: number;
   dailyCount: number;
   dailyLimit: number;
   remainingQuota: number | null;

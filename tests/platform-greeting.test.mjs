@@ -38,7 +38,7 @@ test('关闭助手发送时不会读取平台后台或保留旧预览，明确�
   assert.equal(h.run('state.previewing'), false);
   assert.equal(h.run('JSON.stringify(config)'), before);
   assert.equal(h.calls.length, 0);
-  assert.equal([...h.values.keys()].filter(key=>!key.endsWith(':boss-job-gap-v2')).length, 0);
+  assert.equal([...h.values.keys()].filter(key=>!key.endsWith(':boss-job-gap-v3')).length, 0);
 });
 
 test('固定预览读取岗位详情做筛选，保留原文，不调用 AI 或代替用户确认', async () => {
@@ -57,5 +57,5 @@ test('固定预览读取岗位详情做筛选，保留原文，不调用 AI 或�
   assert.equal(h.run('state.previewing'), false);
   assert.equal(aiCalls, 0);
   assert.equal(h.calls.length, 0);
-  assert.equal([...h.values.keys()].filter(key=>!key.endsWith(':boss-job-gap-v2')).length, 0);
+  assert.equal([...h.values.keys()].filter(key=>!key.endsWith(':boss-job-gap-v3')).length, 0);
 });

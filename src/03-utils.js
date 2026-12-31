@@ -35,8 +35,64 @@
     return match ? decodeURIComponent(match[1]) : "";
   }
 
+  let timerWorker = null;
+  let timerWorkerFailed = false;
+  let timerSeq = 0;
+  const timerResolvers = new Map();
+
+  function getTimerWorker() {
+    if (timerWorker || timerWorkerFailed) return timerWorker;
+    if (
+      typeof window === "undefined" ||
+      typeof window.Worker !== "function" ||
+      typeof Blob !== "function" ||
+      typeof URL === "undefined" ||
+      typeof URL.createObjectURL !== "function"
+    ) {
+      timerWorkerFailed = true;
+      return null;
+    }
+    try {
+      const blob = new Blob(
+        ["self.onmessage=function(e){var d=e.data;setTimeout(function(){self.postMessage(d.id);},d.ms);};"],
+        { type: "application/javascript" },
+      );
+      const url = URL.createObjectURL(blob);
+      const worker = new window.Worker(url);
+      try { URL.revokeObjectURL(url); } catch (_) {}
+      worker.onmessage = (event) => {
+        const resolve = timerResolvers.get(event.data);
+        if (resolve) {
+          timerResolvers.delete(event.data);
+          resolve();
+        }
+      };
+      worker.onerror = () => {
+        timerWorkerFailed = true;
+        timerWorker = null;
+        for (const [id, resolve] of timerResolvers.entries()) {
+          timerResolvers.delete(id);
+          resolve();
+        }
+      };
+      timerWorker = worker;
+    } catch (_) {
+      timerWorkerFailed = true;
+    }
+    return timerWorker;
+  }
+
   function sleep(ms) {
-    return new Promise((resolve) => window.setTimeout(resolve, ms));
+    const delay = Math.max(0, Number(ms) || 0);
+    const worker = getTimerWorker();
+    if (worker && delay >= 50) {
+      return new Promise((resolve) => {
+        const id = ++timerSeq;
+        timerResolvers.set(id, resolve);
+        worker.postMessage({ id, ms: delay });
+      });
+    }
+    return new Promise((resolve) => window.setTimeout(resolve, delay));
   }
 
   function randomBetween(min, max) {
@@ -70,8 +126,13 @@
   }
 
   const SUPPORT_ROLE_TITLE_RE = /(?:助理|支持|运营|内勤|文员)/;
+  const ASSISTANT_ROLE_TITLE_RE = /助理/;
   const PROTECTABLE_SALES_KEYWORD_RE =
     /^(?:销售|销售岗|销售类|销售代表|客户销售|大客户销售|渠道销售|bd|商务bd|商务拓展|拓展)$/i;
+  const PROTECTABLE_MANAGEMENT_KEYWORD_RE = /^(?:经理|主管|总监|总经理)$/i;
+  const DESC_INSURANCE_BENEFIT_BEFORE_RE =
+    /(?:社会|商业|补充|医疗|意外|团体|养老|工伤|生育|失业|雇主责任|人身|重大疾病|大病|员工|法定|全额|足额|缴纳|购买|提供|享有|包含|配套|五险|六险|七险)[^，,。！？；;!\?\n\r]{0,6}$/;
+  const DESC_INSURANCE_BENEFIT_AFTER_RE = /^(?:齐全|福利|保障|补贴|补助)/;
   const DESC_CLAUSE_SPLIT_RE = /[，,。！？；;!\?\n\r/／|｜+＋（）()【】\[\]：:]+/;
   const DESC_STRONG_NEGATION_RE =
     /(?:不做|不涉及|不需要|不要求|不含|不偏|无需|无须|不必|不用|不是|并非|绝非|没有)([^，,。！？；;!\?\n\r]{0,9})$/;
@@ -89,14 +150,20 @@
     return PROTECTABLE_SALES_KEYWORD_RE.test(normalizeText(keyword));
   }
 
+  function isProtectableManagementKeyword(keyword) {
+    return PROTECTABLE_MANAGEMENT_KEYWORD_RE.test(normalizeText(keyword));
+  }
+
   function findEffectiveTitleExclusion(title, keywords, protectSupport = false) {
     const normalizedTitle = normalizeText(title);
     const lowerTitle = normalizedTitle.toLowerCase();
     const isSupportRole = Boolean(protectSupport) && SUPPORT_ROLE_TITLE_RE.test(normalizedTitle);
+    const isAssistantRole = Boolean(protectSupport) && ASSISTANT_ROLE_TITLE_RE.test(normalizedTitle);
     for (const word of keywords) {
       const needle = normalizeText(word).toLowerCase();
       if (!needle || !lowerTitle.includes(needle)) continue;
       if (isSupportRole && isProtectableSalesKeyword(word)) continue;
+      if (isAssistantRole && isProtectableManagementKeyword(word)) continue;
       return word;
     }
     return "";
@@ -115,6 +182,10 @@
 
     const shortNeg = DESC_SHORT_NEGATION_RE.exec(before);
     if (shortNeg && !DESC_NEGATION_BREAK_RE.test(shortNeg[1])) return true;
+
+    if (needle === "保险" && (DESC_INSURANCE_BENEFIT_BEFORE_RE.test(before) || DESC_INSURANCE_BENEFIT_AFTER_RE.test(after))) {
+      return true;
+    }
 
     if (isProtectableSalesKeyword(rawKeyword)) {
       if (new RegExp(`^${SUPPORT_ROLE_TITLE_RE.source}`).test(after)) return true;

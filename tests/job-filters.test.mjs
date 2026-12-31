@@ -296,3 +296,37 @@ test('跳过原因按类别累计统计并随断点快照保存与恢复', async
   const snap = h.run('function getPlatformId(){return "boss"}; createRunSnapshot()');
   assert.deepEqual(Object.fromEntries(Object.entries(snap.skipReasons)), reasons);
 });
+test('支持岗保护同步豁免「总经理助理/经理助理/主管助理」，不放行真正的经理/主管岗', () => {
+  const h = setup();
+  h.run(`config.excludeTitleKeywords=['经理','主管'];config.excludeTitleProtectSupport=true`);
+  for (const allowed of ['总经理助理', '总经理助理（AIGC）', '经理助理', '主管助理', '总经理商务助理']) {
+    h.context.job = { ...fixtureJob, jobName: allowed, brandScaleName: '100-499人', recruiterOnline: true };
+    assert.equal(h.run('applyFilters(job,detail,adapter).ok'), true, `should allow: ${allowed}`);
+  }
+  for (const blocked of ['商务经理', '销售主管', '商务专员/主管', '区域经理']) {
+    h.context.job = { ...fixtureJob, jobName: blocked, brandScaleName: '100-499人', recruiterOnline: true };
+    assert.equal(h.run('applyFilters(job,detail,adapter).ok'), false, `should block: ${blocked}`);
+  }
+  h.run(`config.excludeTitleProtectSupport=false`);
+  h.context.job = { ...fixtureJob, jobName: '总经理助理', brandScaleName: '100-499人', recruiterOnline: true };
+  assert.equal(h.run('applyFilters(job,detail,adapter).ok'), false);
+});
+test('详情排除词「保险」智能忽略五险一金/商业保险等福利语境，仍拦截真实保险销售岗', () => {
+  const h = setup();
+  h.run(`config.excludeDescriptionKeywords=['保险'];config.excludeDescriptionSmartContext=true`);
+  for (const okJd of [
+    '入职缴纳五险一金，另提供商业保险与年度体检。',
+    '福利完善：足额社会保险、补充医疗保险齐全。',
+    '团队氛围好，购买团体意外保险，周末双休。',
+  ]) {
+    h.context.detail = { postDescription: okJd, activeTimeDesc: '今天活跃' };
+    assert.equal(h.run('applyFilters(job,detail,adapter).ok'), true, `should allow welfare JD: ${okJd}`);
+  }
+  for (const badJd of [
+    '负责保险产品销售与客户保单续期跟进。',
+    '中国人寿保险代理业务推广，高额佣金。',
+  ]) {
+    h.context.detail = { postDescription: badJd, activeTimeDesc: '今天活跃' };
+    assert.equal(h.run('applyFilters(job,detail,adapter).ok'), false, `should block insurance sales JD: ${badJd}`);
+  }
+});

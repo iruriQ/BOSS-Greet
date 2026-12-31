@@ -154,6 +154,20 @@
     return PROTECTABLE_MANAGEMENT_KEYWORD_RE.test(normalizeText(keyword));
   }
 
+  function textContainsKeywordWithBoundary(lowerText, needle) {
+    if (!needle) return false;
+    const asciiBoundary = /^[a-z0-9]+$/i.test(needle);
+    if (!asciiBoundary) return lowerText.includes(needle);
+    let pos = lowerText.indexOf(needle);
+    while (pos !== -1) {
+      const prevChar = pos > 0 ? lowerText[pos - 1] : "";
+      const nextChar = pos + needle.length < lowerText.length ? lowerText[pos + needle.length] : "";
+      if (!isAsciiWordChar(prevChar) && !isAsciiWordChar(nextChar)) return true;
+      pos = lowerText.indexOf(needle, pos + 1);
+    }
+    return false;
+  }
+
   function findEffectiveTitleExclusion(title, keywords, protectSupport = false) {
     const normalizedTitle = normalizeText(title);
     const lowerTitle = normalizedTitle.toLowerCase();
@@ -161,7 +175,7 @@
     const isAssistantRole = Boolean(protectSupport) && ASSISTANT_ROLE_TITLE_RE.test(normalizedTitle);
     for (const word of keywords) {
       const needle = normalizeText(word).toLowerCase();
-      if (!needle || !lowerTitle.includes(needle)) continue;
+      if (!textContainsKeywordWithBoundary(lowerTitle, needle)) continue;
       if (isSupportRole && isProtectableSalesKeyword(word)) continue;
       if (isAssistantRole && isProtectableManagementKeyword(word)) continue;
       return word;

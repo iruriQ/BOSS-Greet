@@ -330,3 +330,23 @@ test('详情排除词「保险」智能忽略五险一金/商业保险等福利�
     assert.equal(h.run('applyFilters(job,detail,adapter).ok'), false, `should block insurance sales JD: ${badJd}`);
   }
 });
+test('标题英文排除词按词边界匹配，避免 pr/bd 误杀 Project/Product/CBD 等正常岗位', () => {
+  const h = setup();
+  h.run(`config.excludeTitleKeywords=['pr','bd','HR'];config.excludeTitleProtectSupport=true`);
+  for (const allowed of ['Project专员', 'Product运营', 'Enterprise商务支持', '陆家嘴CBD商务专员', 'Pro客户专员']) {
+    h.context.job = { ...fixtureJob, jobName: allowed, brandScaleName: '100-499人', recruiterOnline: true };
+    assert.equal(h.run('applyFilters(job,detail,adapter).ok'), true, `should allow: ${allowed}`);
+  }
+  for (const [blocked, kw] of [
+    ['PR专员', 'pr'],
+    ['公关PR', 'pr'],
+    ['商务BD', 'bd'],
+    ['大客户BD专员', 'bd'],
+    ['hr招聘专员', 'HR'],
+  ]) {
+    h.context.job = { ...fixtureJob, jobName: blocked, brandScaleName: '100-499人', recruiterOnline: true };
+    const result = h.run('applyFilters(job,detail,adapter)');
+    assert.equal(result.ok, false, `should block: ${blocked}`);
+    assert.match(result.reason, new RegExp(`「${kw}」`, 'i'));
+  }
+});

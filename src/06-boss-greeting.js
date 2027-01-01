@@ -311,9 +311,11 @@ async function auditLatestBossGreeting() {
   document.body.appendChild(frame);
   try {
     let doc;
+    const waitStartedAt = Date.now();
     for (let attempt = 0; attempt < 40; attempt++) {
       doc = frame.contentDocument;
       if (doc && isBossGreetingConversation(doc, job)) break;
+      if (attempt > 0 && Date.now() - waitStartedAt >= 20000) break;
       await sleep(500);
     }
     const result = await readBossGreetingHistory(doc, job);
@@ -380,11 +382,13 @@ async function sendBossGreetingInChat(job, text, review, { confirmQuotaReminder 
   let sendAttempted = false;
   try {
     let doc = null;
+    const waitStartedAt = Date.now();
     for (let attempt = 0; attempt < 60; attempt += 1) {
       if (state.stopping) throw new Error("已停止，未发送岗位招呼语");
       try { doc = frame.contentDocument; } catch { doc = null; }
       if (doc && autoRecoveryBlockReason(doc)) throw stopForBossPlatform(autoRecoveryBlockReason(doc));
       if (doc && isBossGreetingConversation(doc, job) && getBossEditor(doc)) break;
+      if (attempt > 0 && Date.now() - waitStartedAt >= 30000) break;
       await sleep(500);
     }
     if (!doc || !isBossGreetingConversation(doc, job)) throw new Error("无法核实聊天窗口的招聘者及岗位身份，请在聊天页人工处理");
@@ -720,11 +724,13 @@ async function sendBossUnreadFollowUpInChat(job, followUpText, { settings = conf
   let sendAttempted = false;
   try {
     let doc = null;
+    const waitStartedAt = Date.now();
     for (let attempt = 0; attempt < 60; attempt += 1) {
       if (state.stopping) return { ok: false, skipped: true, message: "已停止，未发送复联" };
       try { doc = frame.contentDocument; } catch { doc = null; }
       if (doc && autoRecoveryBlockReason(doc)) throw stopForBossPlatform(autoRecoveryBlockReason(doc));
       if (doc && isBossGreetingConversation(doc, job) && getBossEditor(doc)) break;
+      if (attempt > 0 && Date.now() - waitStartedAt >= 30000) break;
       await sleep(500);
     }
     if (!doc || !isBossGreetingConversation(doc, job)) {
